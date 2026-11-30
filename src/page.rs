@@ -65,6 +65,7 @@ pub fn gc(c: &mut Cdp) -> R<()> {
         for (o, t) in &dead {
             s.tabs.remove(o);
             s.emulation.remove(t);
+            s.zoom.remove(t);
         }
         dead
     })?;
@@ -238,6 +239,18 @@ impl Page {
         self.info()
     }
 
+    /// Counts case-insensitive matches in the page text, then selects and scrolls to the next one
+    /// (window.find carries on from the current selection, so repeating it steps through them).
+    pub fn find(&mut self, text: &str) -> R<Value> {
+        let q = serde_json::to_string(text)?;
+        self.eval(&format!(
+            "(() => {{ const q = {q}, n = q.toLowerCase(), hay = (document.body?.innerText || '').toLowerCase();\
+             let matches = 0; for (let i = n ? hay.indexOf(n) : -1; i !== -1; i = hay.indexOf(n, i + n.length)) matches++;\
+             const found = matches > 0 && window.find(q, false, false, true);\
+             return {{ query: q, matches, found }}; }})()"
+        ))
+    }
+
     pub fn reload(&mut self) -> R<Value> {
         self.call("Page.reload", json!({}))?;
         sleep(Duration::from_millis(300));
@@ -353,6 +366,25 @@ impl Page {
         decode(&r, "captureScreenshot")
     }
 
+    fn isolated_world(&mut self, name: &str) -> R<i64> {
+        let tree = self.call("Page.getFrameTree", json!({}))?;
+        let frame = tree.pointer("/frameTree/frame/id").and_then(Value::as_str).ok_or("no main frame")?.to_string();
+        let r = self.call("Page.createIsolatedWorld", json!({ "frameId": frame, "worldName": name }))?;
+        r["executionContextId"].as_i64().ok_or_else(|| "createIsolatedWorld returned no context".into())
+    }
+
+    /// A PNG of a region in page coordinates (CSS px), as `pick` reports an element's `rect`.
+    pub fn region_shot(&mut self, rect: &Value) -> R<Vec<u8>> {
+        let n = |k: &str| rect[k].as_f64().unwrap_or(0.0);
+        let (w, h) = (n("width"), n("height").min(MAX_CAPTURE_DEVICE_PX / 4.0));
+        if w < 1.0 || h < 1.0 {
+            return Err("the element has no visible area".into());
+        }
+        let clip = json!({ "x": n("x"), "y": n("y"), "width": w, "height": h, "scale": 1 });
+        let r = self.call("Page.captureScreenshot", json!({ "format": "png", "clip": clip, "captureBeyondViewport": true }))?;
+        decode(&r, "captureScreenshot")
+    }
+
     /// Chrome prints to PDF only when headless.
     pub fn pdf(&mut self) -> R<Vec<u8>> {
         let r = self.call("Page.printToPDF", json!({ "printBackground": true, "preferCSSPageSize": true })).map_err(|e| {
@@ -387,9 +419,17 @@ impl Page {
         if state::load()?.mode == Some(state::Mode::Headless) {
             return Err("pick needs a visible browser: run `herdr-web-browser mode headed`".into());
         }
+        self.pick_shown(prompt, timeout)
+    }
+
+    /// For a page the user can already see and click (headed, or a headless tab in the live view).
+    pub fn pick_shown(&mut self, prompt: &str, timeout: Duration) -> R<Value> {
         self.activate()?;
         let prelude = format!("const PROMPT = {}; const TIMEOUT_MS = {};", serde_json::to_string(prompt)?, timeout.as_millis());
-        let v = self.cdp.eval(&self.session, &script(&prelude, PICK_JS), timeout + Duration::from_secs(5))?;
+        // In the page's own world a script can patch addEventListener and hand the pick a forged
+        // event; an isolated world shares the DOM but none of the page's JavaScript.
+        let world = self.isolated_world("herdr-web-browser-pick")?;
+        let v = self.cdp.eval_in(&self.session, Some(world), &script(&prelude, PICK_JS), timeout + Duration::from_secs(5))?;
         if v["cancelled"] == true {
             return Err("pick cancelled by the user".into());
         }

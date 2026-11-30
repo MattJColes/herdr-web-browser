@@ -165,14 +165,14 @@ Use herdr-web-browser to view and test web pages. Run `herdr-web-browser agent-h
 | Control | What it does |
 |---|---|
 | ← → ↻ | Back, forward, reload |
-| Address bar | Click it, type an address, press Enter. Esc cancels. Double-click selects a word, triple-click selects everything, and drag or Shift+arrows select part of it. |
+| Address bar | Click it, type an address or a search, press Enter. Type `/text` to find text on the page; again for the next match. Esc cancels. Double-click selects a word, triple-click selects everything, and drag or Shift+arrows select part of it. |
 | Camera | Send a screenshot to the agent |
 | Window | Switch between a hidden browser (shown only in herdr) and a normal Chrome window |
 | Cog | Settings: set up agents, and sign in with your Google Chrome logins (see below) |
 
 Hover over a button and its name shows in the address bar, which also shows messages such as "sent screenshot" for a few seconds.
 
-Keyboard shortcuts: `Ctrl-L` address bar, `Ctrl-B`/`Ctrl-F` back/forward, `Ctrl-R` reload, `Ctrl-N`/`Ctrl-P` next/previous tab (the agent beside the view uses the tab you pick), `Ctrl-G` send page, `Ctrl-S` send selection, `Ctrl-X` screenshot, `Ctrl-E` window mode, `Ctrl-Q` close the view (the browser keeps running).
+Keyboard shortcuts: `Ctrl-=`/`Ctrl--`/`Ctrl-0` zoom in, out and back to 100% (also `herdr-web-browser zoom` and the browser menu), `Ctrl-L` address bar, `Ctrl-B`/`Ctrl-F` back/forward, `Ctrl-R` reload, `Ctrl-N`/`Ctrl-P` next/previous tab (the agent beside the view uses the tab you pick), `Ctrl-G` send page, `Ctrl-S` send selection, `Ctrl-X` screenshot, `Ctrl-K` pick an element (click it in the page) and send its selector, text, computed style, HTML and a picture of it, `Ctrl-E` window mode, `Ctrl-Q` close the view (the browser keeps running).
 
 Inside Chrome itself, right-click to send a selection, page, link or screenshot to your agent.
 
@@ -241,6 +241,7 @@ herdr-web-browser text                         # the page's text
 herdr-web-browser screenshot /tmp/page.png
 herdr-web-browser screenshot /tmp/all.png --full   # the whole page, scrolled content included
 herdr-web-browser pdf /tmp/page.pdf            # the page as a PDF (headless mode)
+herdr-web-browser find "Sign in"               # count matches, scroll to the next (repeat to step)
 herdr-web-browser viewport iphone              # or ipad, pixel, laptop, 390x844 --mobile; reset to fit the pane
 herdr-web-browser back                         # and forward, reload
 herdr-web-browser console                      # console output and errors, with stack traces
