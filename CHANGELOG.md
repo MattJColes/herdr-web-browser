@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.6.0](https://github.com/MattJColes/herdr-web-browser/compare/v1.5.1...v1.6.0) (2026-11-30)
+
+
+### Features
+
+* centre the page in the live view when it is narrower ([#53](https://github.com/MattJColes/herdr-web-browser/issues/53)) ([b93c006](https://github.com/MattJColes/herdr-web-browser/commit/b93c006d5705e3d645aaae374c51e9493287d174))
+
+
+### Bug Fixes
+
+* keep the live view's viewport when commands run ([#52](https://github.com/MattJColes/herdr-web-browser/issues/52)) ([d66c843](https://github.com/MattJColes/herdr-web-browser/commit/d66c84346b728f885b3532be4f133d82464e66e0))
+* stop the live view dying on viewports bigger than the window ([#56](https://github.com/MattJColes/herdr-web-browser/issues/56)) ([afff401](https://github.com/MattJColes/herdr-web-browser/commit/afff4016a9a53e38472bc16e651c426859183117))
+
 ## [1.5.1](https://github.com/MattJColes/herdr-web-browser/compare/v1.5.0...v1.5.1) (2026-11-30)
 
 
