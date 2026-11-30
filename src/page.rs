@@ -120,7 +120,7 @@ pub fn resolve(cfg: &Config, tab: Option<usize>, create: bool) -> R<Page> {
 /// Whether the page already has `e`'s screen, because a live view holds the override. Then
 /// leave it: Chrome drops the tab's emulation, the view's too, when a session that also set
 /// one detaches, which squashed the live view after every command.
-fn shows(c: &mut Cdp, session: &str, e: &crate::emulation::Emulation) -> bool {
+pub fn shows(c: &mut Cdp, session: &str, e: &crate::emulation::Emulation) -> bool {
     let r =
         c.call("Runtime.evaluate", json!({ "expression": "[screen.width, screen.height, devicePixelRatio]", "returnByValue": true }), Some(session));
     let Some(v) = r.ok().and_then(|r| r.pointer("/result/value").cloned()) else { return false };

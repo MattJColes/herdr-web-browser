@@ -717,7 +717,11 @@ fn run(cli: Cli) -> R<()> {
                 }
                 Some(spec) => {
                     let e = emulation::parse(spec, dpr, mobile, render::display_scale(&cfg).unwrap_or(1.0))?;
-                    e.apply(&mut p.cdp, &p.session)?;
+                    // The same one again while a live view holds it: applying would drop it on exit.
+                    let same = state::load()?.emulation.get(&id) == Some(&e) && page::shows(&mut p.cdp, &p.session, &e);
+                    if !same {
+                        e.apply(&mut p.cdp, &p.session)?;
+                    }
                     state::update(|s| s.emulation.insert(id.clone(), e.clone()))?;
                     Some(e)
                 }

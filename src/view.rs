@@ -108,23 +108,8 @@ fn stream(url: String, target: String, size: StreamSize, headless: bool, tx: Sen
         };
         apply(&mut c)?;
         screencast(&mut c)?;
-        let mut checked = Instant::now();
+        let mut reapplied = Instant::now();
         while !stop.load(Ordering::Relaxed) {
-            // Chrome sometimes drops this session's override while it stays attached (seen
-            // with agents driving the tab; trigger not found): the page falls back to the bare
-            // headless window and frames stop or squash. `screen` follows the override, so
-            // check it and put the override back. Chrome ignores a repeat of a session's own
-            // values, hence the clear first.
-            if overrides && checked.elapsed() > Duration::from_secs(2) {
-                checked = Instant::now();
-                let r = c.call("Runtime.evaluate", json!({ "expression": "[screen.width, screen.height]", "returnByValue": true }), Some(&sid))?;
-                let got = (r.pointer("/result/value/0").and_then(Value::as_u64), r.pointer("/result/value/1").and_then(Value::as_u64));
-                if got != (Some(size.viewport.0 as u64), Some(size.viewport.1 as u64)) {
-                    c.call("Emulation.clearDeviceMetricsOverride", json!({}), Some(&sid))?;
-                    apply(&mut c)?;
-                    screencast(&mut c)?;
-                }
-            }
             let Some(m) = c.next_message(Duration::from_millis(200))? else { continue };
             match m["method"].as_str() {
                 Some("Page.screencastFrame") => {
@@ -135,9 +120,23 @@ fn stream(url: String, target: String, size: StreamSize, headless: bool, tx: Sen
                         w: p.pointer("/metadata/deviceWidth").and_then(Value::as_f64).unwrap_or(size.viewport.0 as f64),
                         h: p.pointer("/metadata/deviceHeight").and_then(Value::as_f64).unwrap_or(size.viewport.1 as f64),
                     };
-                    // Chrome sometimes drops the override while the session stays attached (seen
-                    // during long agent sessions; trigger not found), leaving frames at the bare
-                    // headless window's size. Put it back, at most once a second.
+                    // If something else drops the override (another client's session ending),
+                    // frames come at the bare headless window's size: put it back, at most once
+                    // a second. Frame metadata is the page's real size; `screen` and `outerWidth`
+                    // clamp to the window, so sizes bigger than it looked lost. Chrome ignores a
+                    // repeat of a session's own values, hence the clear first.
+                    if let Msg::Frame { w, h, .. } = &msg
+                        && overrides
+                        && (w.round() as u32, h.round() as u32) != size.viewport
+                        && reapplied.elapsed() > Duration::from_secs(1)
+                    {
+                        reapplied = Instant::now();
+                        c.call("Emulation.clearDeviceMetricsOverride", json!({}), Some(&sid))?;
+                        apply(&mut c)?;
+                        // A static page paints nothing new after the fix, so ask for a fresh frame.
+                        c.call("Page.stopScreencast", json!({}), Some(&sid))?;
+                        screencast(&mut c)?;
+                    }
                     if tx.send(msg).is_err() {
                         return Ok(());
                     }
