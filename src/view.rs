@@ -303,6 +303,8 @@ enum Out {
         cols: u16,
         img_cols: u16,
         rows: u16,
+        /// First column: frames narrower than the pane are centred.
+        left: u16,
         renderer: Renderer,
         raw: bool,
         full: bool,
@@ -326,7 +328,7 @@ fn spawn_writer() -> (Sender<Out>, std::thread::JoinHandle<()>) {
             for (i, item) in batch.into_iter().enumerate() {
                 match item {
                     Out::Bytes(b) => buf.extend_from_slice(&b),
-                    Out::Frame { pre, b64, cols, img_cols, rows, renderer, raw, full } if Some(i) == newest => {
+                    Out::Frame { pre, b64, cols, img_cols, rows, left, renderer, raw, full } if Some(i) == newest => {
                         buf.extend_from_slice(SYNC_ON.as_bytes());
                         buf.extend_from_slice(&pre);
                         let drawn = match renderer {
@@ -336,8 +338,8 @@ fn spawn_writer() -> (Sender<Out>, std::thread::JoinHandle<()>) {
                                 flip = !flip;
                                 render::kitty_swap(&mut buf, &b64, id, old, img_cols, rows)
                             }
-                            Renderer::Blocks => render::blocks(&mut buf, &b64, PAGE_TOP, cols, rows),
-                            Renderer::Octants => render::octants(&mut buf, &b64, PAGE_TOP, cols, rows),
+                            Renderer::Blocks => render::blocks(&mut buf, &b64, (left, PAGE_TOP), cols, rows),
+                            Renderer::Octants => render::octants(&mut buf, &b64, (left, PAGE_TOP), cols, rows),
                         };
                         if drawn.is_err() {
                             buf.extend_from_slice(b"\x1b[0m");
@@ -651,6 +653,11 @@ impl View {
         // ponytail: ±4px of balance, exact centering needs the pane's pixel width.
         let inset = u16::from(std::env::var_os("HC_TERMINAL_ID").is_some());
         (c.saturating_sub(inset).max(1), r.saturating_sub(PAGE_TOP).max(1))
+    }
+
+    /// First column of a frame `c` columns wide, centring it when narrower than the pane.
+    fn frame_left(c: u16) -> u16 {
+        Self::area().0.saturating_sub(c) / 2
     }
 
     fn say(&mut self, msg: impl Into<String>) {
@@ -984,9 +991,11 @@ impl View {
                 queue!(pre, cursor::MoveTo(0, row), terminal::Clear(terminal::ClearType::CurrentLine))?;
             }
         }
-        queue!(pre, cursor::MoveTo(0, PAGE_TOP))?;
+        let left = Self::frame_left(c);
+        queue!(pre, cursor::MoveTo(left, PAGE_TOP))?;
         let (raw, full) = (self.raw_frames, self.frame.is_none());
-        let frame = Out::Frame { pre, b64: data.to_string(), cols: c, img_cols: self.cells.img_cols(c), rows: r, renderer: self.renderer, raw, full };
+        let frame =
+            Out::Frame { pre, b64: data.to_string(), cols: c, img_cols: self.cells.img_cols(c), rows: r, left, renderer: self.renderer, raw, full };
         let _ = self.out.send(frame);
         self.frame = Some((w, h, c, r));
         if self.last_frame.as_ref().is_none_or(|(d, _, _)| d != data) {
@@ -998,7 +1007,7 @@ impl View {
     /// Terminal cell -> page CSS px, if the cell is on the frame.
     fn to_page(&self, col: u16, row: u16) -> Option<(f64, f64)> {
         let (w, h, c, r) = self.frame?;
-        let y = row.checked_sub(PAGE_TOP)?;
+        let (col, y) = (col.checked_sub(Self::frame_left(c))?, row.checked_sub(PAGE_TOP)?);
         (col < c && y < r).then(|| ((col as f64 + 0.5) / c as f64 * w, (y as f64 + 0.5) / r as f64 * h))
     }
 
