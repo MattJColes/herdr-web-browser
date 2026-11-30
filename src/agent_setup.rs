@@ -92,10 +92,23 @@ fn write(path: &Path, text: &str) -> R<()> {
     }
     let name = path.file_name().ok_or_else(|| format!("{}: not a file", path.display()))?;
     let tmp = path.with_file_name(format!(".{}.herdr-web-browser.tmp", name.to_string_lossy()));
-    std::fs::write(&tmp, text)?;
-    // Keep the user's file mode (e.g. 0600) across the replace.
-    if let Ok(meta) = std::fs::metadata(&path) {
-        std::fs::set_permissions(&tmp, meta.permissions()).inspect_err(|_| drop(std::fs::remove_file(&tmp)))?;
+    // A leftover from a crash is ours; create_new then refuses a planted file or symlink.
+    let _ = std::fs::remove_file(&tmp);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    std::io::Write::write_all(&mut opts.open(&tmp)?, text.as_bytes()).inspect_err(|_| drop(std::fs::remove_file(&tmp)))?;
+    // Keep the user's file mode (e.g. 0600) across the replace; a new file gets the usual 0644.
+    let mode = match std::fs::metadata(&path) {
+        Ok(meta) => Some(meta.permissions()),
+        #[cfg(unix)]
+        Err(_) => Some(std::os::unix::fs::PermissionsExt::from_mode(0o644)),
+        #[cfg(not(unix))]
+        Err(_) => None,
+    };
+    if let Some(mode) = mode {
+        std::fs::set_permissions(&tmp, mode).inspect_err(|_| drop(std::fs::remove_file(&tmp)))?;
     }
     std::fs::rename(&tmp, &path).inspect_err(|_| drop(std::fs::remove_file(&tmp)))?;
     Ok(())
@@ -237,10 +250,31 @@ mod tests {
         write(&file, "one").unwrap();
         write(&file, "two").unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "two");
+        // An old mtime makes an unwanted rewrite visible even on coarse-timestamp filesystems.
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(old).unwrap();
         let before = std::fs::metadata(&file).unwrap().modified().unwrap();
         write(&file, "two").unwrap();
         assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), before);
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temp file left behind");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_keeps_modes_and_ignores_a_planted_temp_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("hwb-agent-mode-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, other) = (dir.join("AGENTS.md"), dir.join("other"));
+        std::fs::write(&other, "keep").unwrap();
+        std::os::unix::fs::symlink(&other, dir.join(".AGENTS.md.herdr-web-browser.tmp")).unwrap();
+        write(&file, "new").unwrap();
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "keep", "planted link not followed");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o644);
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        write(&file, "newer").unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
