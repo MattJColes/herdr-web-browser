@@ -109,10 +109,23 @@ pub fn resolve(cfg: &Config, tab: Option<usize>, create: bool) -> R<Page> {
     };
     let r = c.call("Target.attachToTarget", json!({ "targetId": chosen.id, "flatten": true }), None)?;
     let session = r["sessionId"].as_str().ok_or("attachToTarget returned no session")?.to_string();
-    if let Some(e) = state::load()?.emulation.get(&chosen.id) {
+    if let Some(e) = state::load()?.emulation.get(&chosen.id)
+        && !shows(&mut c, &session, e)
+    {
         e.apply(&mut c, &session)?;
     }
     Ok(Page { cdp: c, tab: chosen, session, search_url: cfg.search_url().to_string() })
+}
+
+/// Whether the page already has `e`'s screen, because a live view holds the override. Then
+/// leave it: Chrome drops the tab's emulation, the view's too, when a session that also set
+/// one detaches, which squashed the live view after every command.
+fn shows(c: &mut Cdp, session: &str, e: &crate::emulation::Emulation) -> bool {
+    let r =
+        c.call("Runtime.evaluate", json!({ "expression": "[screen.width, screen.height, devicePixelRatio]", "returnByValue": true }), Some(session));
+    let Some(v) = r.ok().and_then(|r| r.pointer("/result/value").cloned()) else { return false };
+    let n = |i: usize| v[i].as_f64().unwrap_or(-1.0);
+    (n(0), n(1), n(2)) == (e.width as f64, e.height as f64, e.dpr)
 }
 
 /// The tab with focus, else a visible one, else the first.

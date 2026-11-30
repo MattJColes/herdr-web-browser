@@ -79,28 +79,52 @@ fn stream(url: String, target: String, size: StreamSize, headless: bool, tx: Sen
         let mut c = Cdp::connect(&url)?;
         let r = c.call("Target.attachToTarget", json!({ "targetId": target, "flatten": true }), None)?;
         let sid = r["sessionId"].as_str().ok_or("no session")?.to_string();
-        if let Some(e) = &size.emu {
-            e.apply(&mut c, &sid)?;
-        } else if headless || size.zoom != 1.0 {
-            // Session-scoped: the page gets the pane's size only while this view watches it.
+        let overrides = size.emu.is_some() || headless || size.zoom != 1.0;
+        let apply = |c: &mut Cdp| -> R<()> {
+            if let Some(e) = &size.emu {
+                e.apply(c, &sid)?;
+            } else if overrides {
+                // Session-scoped: the page gets the pane's size only while this view watches it.
+                c.call(
+                    "Emulation.setDeviceMetricsOverride",
+                    json!({ "width": size.viewport.0, "height": size.viewport.1, "deviceScaleFactor": size.dpr, "mobile": false }),
+                    Some(&sid),
+                )?;
+            }
+            Ok(())
+        };
+        let screencast = |c: &mut Cdp| -> R<Value> {
             c.call(
-                "Emulation.setDeviceMetricsOverride",
-                json!({ "width": size.viewport.0, "height": size.viewport.1, "deviceScaleFactor": size.dpr, "mobile": false }),
+                "Page.startScreencast",
+                json!({
+                    "format": if size.jpeg { "jpeg" } else { "png" },
+                    "quality": 90,
+                    "maxWidth": size.max_frame.0,
+                    "maxHeight": size.max_frame.1,
+                    "everyNthFrame": 1,
+                }),
                 Some(&sid),
-            )?;
-        }
-        c.call(
-            "Page.startScreencast",
-            json!({
-                "format": if size.jpeg { "jpeg" } else { "png" },
-                "quality": 90,
-                "maxWidth": size.max_frame.0,
-                "maxHeight": size.max_frame.1,
-                "everyNthFrame": 1,
-            }),
-            Some(&sid),
-        )?;
+            )
+        };
+        apply(&mut c)?;
+        screencast(&mut c)?;
+        let mut checked = Instant::now();
         while !stop.load(Ordering::Relaxed) {
+            // Chrome sometimes drops this session's override while it stays attached (seen
+            // with agents driving the tab; trigger not found): the page falls back to the bare
+            // headless window and frames stop or squash. `screen` follows the override, so
+            // check it and put the override back. Chrome ignores a repeat of a session's own
+            // values, hence the clear first.
+            if overrides && checked.elapsed() > Duration::from_secs(2) {
+                checked = Instant::now();
+                let r = c.call("Runtime.evaluate", json!({ "expression": "[screen.width, screen.height]", "returnByValue": true }), Some(&sid))?;
+                let got = (r.pointer("/result/value/0").and_then(Value::as_u64), r.pointer("/result/value/1").and_then(Value::as_u64));
+                if got != (Some(size.viewport.0 as u64), Some(size.viewport.1 as u64)) {
+                    c.call("Emulation.clearDeviceMetricsOverride", json!({}), Some(&sid))?;
+                    apply(&mut c)?;
+                    screencast(&mut c)?;
+                }
+            }
             let Some(m) = c.next_message(Duration::from_millis(200))? else { continue };
             match m["method"].as_str() {
                 Some("Page.screencastFrame") => {
@@ -111,6 +135,9 @@ fn stream(url: String, target: String, size: StreamSize, headless: bool, tx: Sen
                         w: p.pointer("/metadata/deviceWidth").and_then(Value::as_f64).unwrap_or(size.viewport.0 as f64),
                         h: p.pointer("/metadata/deviceHeight").and_then(Value::as_f64).unwrap_or(size.viewport.1 as f64),
                     };
+                    // Chrome sometimes drops the override while the session stays attached (seen
+                    // during long agent sessions; trigger not found), leaving frames at the bare
+                    // headless window's size. Put it back, at most once a second.
                     if tx.send(msg).is_err() {
                         return Ok(());
                     }
