@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.5.0](https://github.com/MattJColes/herdr-web-browser/compare/v1.4.1...v1.5.0) (2026-11-30)
+
+
+### Features
+
+* emulate a viewport or device per tab ([#43](https://github.com/MattJColes/herdr-web-browser/issues/43)) ([3aaf20e](https://github.com/MattJColes/herdr-web-browser/commit/3aaf20ef05bab22f7312355caa1e91abfc31c808))
+* find in page, zoom and element pick, with review fixes ([#49](https://github.com/MattJColes/herdr-web-browser/issues/49)) ([a9f9f26](https://github.com/MattJColes/herdr-web-browser/commit/a9f9f262e18d76506df3232d6cea3c8608ccac30))
+* find text in the page ([#44](https://github.com/MattJColes/herdr-web-browser/issues/44)) ([a6d6429](https://github.com/MattJColes/herdr-web-browser/commit/a6d6429e1e65c1b184e0be7469e52e61b4b859e0))
+* search typed text, forward, full-page screenshots and PDFs ([#42](https://github.com/MattJColes/herdr-web-browser/issues/42)) ([996b52a](https://github.com/MattJColes/herdr-web-browser/commit/996b52a0e19a5fb0ffea1538340e0880ae65c9bb))
+
+
+### Bug Fixes
+
+* audit findings from recent PRs ([#48](https://github.com/MattJColes/herdr-web-browser/issues/48)) ([0b6277f](https://github.com/MattJColes/herdr-web-browser/commit/0b6277f5acfc9c9100ce708174ffed20d6007c33))
+
 ## [1.4.1](https://github.com/MattJColes/herdr-web-browser/compare/v1.4.0...v1.4.1) (2026-11-27)
 
 
