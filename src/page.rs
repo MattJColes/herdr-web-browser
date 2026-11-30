@@ -155,8 +155,9 @@ fn search(search_url: &str, query: &str) -> String {
     format!("{search_url}{q}")
 }
 
-/// Turns what someone typed into a URL. Text that can't be an address (spaces, or a single word
-/// that isn't a local host) becomes a search, and a leading `?` always searches.
+/// Turns what someone typed into a URL. Only a leading `?` or text with whitespace is searched,
+/// so a bare word like `devbox` or `go/doc` is opened as a host and fails loudly rather than
+/// leaking intranet names to the search engine. An absolute path opens as a local file.
 pub fn normalize_url(url: &str, search_url: &str) -> String {
     let url = url.trim();
     if let Some(q) = url.strip_prefix('?') {
@@ -166,13 +167,15 @@ pub fn normalize_url(url: &str, search_url: &str) -> String {
     if has_scheme {
         return url.to_string();
     }
+    if url.starts_with('/') {
+        return format!("file://{url}");
+    }
+    if url.contains(char::is_whitespace) {
+        return search(search_url, url);
+    }
     // Local dev servers rarely have TLS: localhost, loopback, LAN and *.local get http.
     let host = url.split(['/', '?', '#']).next().unwrap_or("");
     let name = host.rsplit_once(':').filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit())).map_or(host, |(h, _)| h);
-    let address_like = name == "localhost" || name.contains('.') || name.starts_with('[') || host.contains(':');
-    if url.contains(char::is_whitespace) || !address_like {
-        return search(search_url, url);
-    }
     let local = name == "localhost"
         || name.ends_with(".localhost")
         || name.ends_with(".local")
@@ -402,13 +405,33 @@ mod tests {
     }
 
     #[test]
-    fn text_that_is_not_an_address_is_searched() {
+    fn text_with_spaces_or_a_leading_question_mark_is_searched() {
         assert_eq!(normalize_url("rust borrow checker", DEFAULT_SEARCH_URL), "https://duckduckgo.com/?q=rust+borrow+checker");
-        assert_eq!(normalize_url("tokio", DEFAULT_SEARCH_URL), "https://duckduckgo.com/?q=tokio");
+        assert_eq!(normalize_url("hello world", DEFAULT_SEARCH_URL), "https://duckduckgo.com/?q=hello+world");
+        assert_eq!(normalize_url("?foo", DEFAULT_SEARCH_URL), "https://duckduckgo.com/?q=foo");
         assert_eq!(normalize_url("?example.com", DEFAULT_SEARCH_URL), "https://duckduckgo.com/?q=example.com");
         assert_eq!(normalize_url("c++ & rust", DEFAULT_SEARCH_URL), "https://duckduckgo.com/?q=c%2B%2B+%26+rust");
+    }
+
+    #[test]
+    fn single_words_and_short_links_are_opened_not_searched() {
+        for u in ["go/x", "devbox", "wiki/a/b", "tokio", "devbox:8080"] {
+            assert_eq!(normalize_url(u, DEFAULT_SEARCH_URL), format!("https://{u}"));
+        }
+    }
+
+    #[test]
+    fn addresses_are_unchanged() {
+        assert_eq!(normalize_url("localhost:3000", DEFAULT_SEARCH_URL), "http://localhost:3000");
         assert_eq!(normalize_url("  localhost:3000 ", DEFAULT_SEARCH_URL), "http://localhost:3000");
-        assert_eq!(normalize_url("devbox:8080", DEFAULT_SEARCH_URL), "https://devbox:8080");
+        assert_eq!(normalize_url("192.168.1.5", DEFAULT_SEARCH_URL), "http://192.168.1.5");
+        assert_eq!(normalize_url("example.com", DEFAULT_SEARCH_URL), "https://example.com");
+    }
+
+    #[test]
+    fn absolute_paths_open_as_files() {
+        assert_eq!(normalize_url("/tmp/report.html", DEFAULT_SEARCH_URL), "file:///tmp/report.html");
+        assert_eq!(normalize_url("/tmp/my report.html", DEFAULT_SEARCH_URL), "file:///tmp/my report.html");
     }
 
     #[test]
