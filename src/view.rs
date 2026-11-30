@@ -93,18 +93,21 @@ fn stream(url: String, target: String, size: StreamSize, headless: bool, tx: Sen
             }
             Ok(())
         };
+        let screencast = |c: &mut Cdp| -> R<Value> {
+            c.call(
+                "Page.startScreencast",
+                json!({
+                    "format": if size.jpeg { "jpeg" } else { "png" },
+                    "quality": 90,
+                    "maxWidth": size.max_frame.0,
+                    "maxHeight": size.max_frame.1,
+                    "everyNthFrame": 1,
+                }),
+                Some(&sid),
+            )
+        };
         apply(&mut c)?;
-        c.call(
-            "Page.startScreencast",
-            json!({
-                "format": if size.jpeg { "jpeg" } else { "png" },
-                "quality": 90,
-                "maxWidth": size.max_frame.0,
-                "maxHeight": size.max_frame.1,
-                "everyNthFrame": 1,
-            }),
-            Some(&sid),
-        )?;
+        screencast(&mut c)?;
         let mut reapplied = Instant::now();
         while !stop.load(Ordering::Relaxed) {
             let Some(m) = c.next_message(Duration::from_millis(200))? else { continue };
@@ -130,6 +133,9 @@ fn stream(url: String, target: String, size: StreamSize, headless: bool, tx: Sen
                         reapplied = Instant::now();
                         c.call("Emulation.clearDeviceMetricsOverride", json!({}), Some(&sid))?;
                         apply(&mut c)?;
+                        // A static page paints nothing new after the fix, so ask for a fresh frame.
+                        c.call("Page.stopScreencast", json!({}), Some(&sid))?;
+                        screencast(&mut c)?;
                     }
                     if tx.send(msg).is_err() {
                         return Ok(());
