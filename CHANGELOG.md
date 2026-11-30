@@ -6,6 +6,7 @@
 ### Features
 
 * centre the page in the live view when it is narrower ([#53](https://github.com/MattJColes/herdr-web-browser/issues/53)) ([b93c006](https://github.com/MattJColes/herdr-web-browser/commit/b93c006d5705e3d645aaae374c51e9493287d174))
+* mobile, tablet, desktop and custom page sizes in the menu and settings ([#54](https://github.com/MattJColes/herdr-web-browser/issues/54)) ([e8d40ed](https://github.com/MattJColes/herdr-web-browser/commit/e8d40ed19abcf9350e7597c4ababc7dbf9026a1e))
 
 
 ### Bug Fixes
