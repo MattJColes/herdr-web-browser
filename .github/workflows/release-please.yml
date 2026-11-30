@@ -14,6 +14,10 @@ jobs:
   release-please:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Two pushes close together must not race to rewrite the release PR body.
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
     permissions:
       contents: write
       pull-requests: write
@@ -31,12 +35,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          PR: ${{ fromJSON(steps.release.outputs.pr).number }}
+          # fromJSON('') fails the whole run even when `if:` is false, so guard it.
+          PR: ${{ steps.release.outputs.pr && fromJSON(steps.release.outputs.pr).number }}
           OWNER: ${{ github.repository_owner }}
         run: |
           prev=$(gh release view --json tagName --jq .tagName)
           notes=$(gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name=next -f target_commitish="$GITHUB_SHA" -f previous_tag_name="$prev" --jq .body)
-          authors=$(grep -oE 'by @[A-Za-z0-9-]+(\[bot\])?' <<<"$notes" | cut -c4- | sort -u | grep -vE "^@($OWNER\$|.*\[bot\]\$)" || true)
+          # Take only the trailing "by @author in <url>" so a PR title can't add names.
+          authors=$(sed -nE 's/^\* .* by (@[A-Za-z0-9-]+(\[bot\])?) in https:.*/\1/p' <<<"$notes" | sort -u | grep -vE "^@($OWNER\$|.*\[bot\]\$)" || true)
           body=$(gh pr view "$PR" --json body --jq .body)
           [ -n "$authors" ] && ! grep -q '^Thanks to @' <<<"$body" || exit 0
           thanks="Thanks to $(paste -sd, - <<<"$authors" | sed 's/,/, /g') for contributing to this release."
