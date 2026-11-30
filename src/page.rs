@@ -248,14 +248,21 @@ impl Page {
         Ok(())
     }
 
-    /// Headed tabs share a window, so a pane's tab is usually a hidden background tab:
-    /// hidden pages don't paint and Chrome drops synthetic input to them. Headless tabs
-    /// each have their own window and stay visible, so leave those alone.
-    fn front_if_headed(&mut self) -> R<()> {
-        if state::load()?.mode != Some(state::Mode::Headless) {
-            self.activate()?;
+    fn hidden(&mut self) -> bool {
+        self.eval("document.visibilityState").is_ok_and(|v| v == "hidden")
+    }
+
+    /// Headed tabs share a window, so a pane's tab may be a hidden background tab:
+    /// hidden pages don't paint and Chrome drops synthetic input to them. Raise it only
+    /// then: raising Chrome over the terminal lets the user's keystrokes (passwords)
+    /// land in the page. Headless tabs each have their own window and stay visible.
+    /// Returns whether the browser is headed.
+    fn front_if_hidden(&mut self) -> R<bool> {
+        let headed = state::load()?.mode != Some(state::Mode::Headless);
+        if headed && self.hidden() {
+            let _ = self.activate(); // best-effort: still attempt the input
         }
-        Ok(())
+        Ok(headed)
     }
 
     pub fn text(&mut self) -> R<String> {
@@ -285,10 +292,13 @@ impl Page {
 
     /// Real (trusted) mouse click at the element's centre.
     pub fn click(&mut self, target: &str) -> R<()> {
-        self.front_if_headed()?;
+        let headed = self.front_if_hidden()?;
         let (x, y) = self.locate(target)?;
         for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
             self.call("Input.dispatchMouseEvent", json!({ "type": kind, "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1 }))?;
+        }
+        if headed && self.hidden() {
+            return Err("click not delivered: the tab is hidden in Chrome and could not be raised".into());
         }
         sleep(Duration::from_millis(200));
         self.wait_ready();
@@ -297,7 +307,7 @@ impl Page {
 
     /// Replace the field's contents with `text` (fill semantics), optionally pressing Enter.
     pub fn type_text(&mut self, target: &str, text: &str, submit: bool) -> R<()> {
-        self.front_if_headed()?;
+        self.front_if_hidden()?;
         let t = serde_json::to_string(target)?;
         self.eval(&script(
             "",
@@ -322,7 +332,7 @@ impl Page {
     }
 
     pub fn screenshot(&mut self, full: bool) -> R<Vec<u8>> {
-        self.front_if_headed()?;
+        self.front_if_hidden()?;
         let mut params = json!({ "format": "png" });
         if full {
             let m = self.call("Page.getLayoutMetrics", json!({}))?;
