@@ -93,6 +93,10 @@ fn write(path: &Path, text: &str) -> R<()> {
     let name = path.file_name().ok_or_else(|| format!("{}: not a file", path.display()))?;
     let tmp = path.with_file_name(format!(".{}.herdr-web-browser.tmp", name.to_string_lossy()));
     std::fs::write(&tmp, text)?;
+    // Keep the user's file mode (e.g. 0600) across the replace.
+    if let Ok(meta) = std::fs::metadata(&path) {
+        std::fs::set_permissions(&tmp, meta.permissions()).inspect_err(|_| drop(std::fs::remove_file(&tmp)))?;
+    }
     std::fs::rename(&tmp, &path).inspect_err(|_| drop(std::fs::remove_file(&tmp)))?;
     Ok(())
 }
