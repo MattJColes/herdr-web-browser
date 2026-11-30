@@ -414,12 +414,12 @@ pub fn downsample(w: usize, h: usize, rgb: &[u8], gw: usize, gh: usize) -> Vec<[
 }
 
 /// Half-block rendering: each cell shows two pixels (`▀` top in fg, bottom in bg).
-pub fn blocks(out: &mut Vec<u8>, b64: &str, top_row: u16, cols: u16, rows: u16) -> R<()> {
+pub fn blocks(out: &mut Vec<u8>, b64: &str, (left, top): (u16, u16), cols: u16, rows: u16) -> R<()> {
     let (w, h, rgb) = decode_rgb(b64)?;
     let (gw, gh) = (cols as usize, rows as usize * 2);
     let px = downsample(w, h, &rgb, gw, gh);
     for y in 0..rows as usize {
-        write!(out, "\x1b[{};1H", top_row as usize + y + 1)?;
+        write!(out, "\x1b[{};{}H", top as usize + y + 1, left + 1)?;
         let (mut fg, mut bg) = ([0u8; 3], [0u8; 3]);
         for x in 0..gw {
             let (t, b) = (px[2 * y * gw + x], px[(2 * y + 1) * gw + x]);
@@ -527,13 +527,13 @@ pub fn split_cell(px: &[[u8; 3]; 8]) -> (u8, [u8; 3], [u8; 3]) {
 }
 
 /// Octant rendering: each cell shows 2x4 pixels in its best two colours.
-pub fn octants(out: &mut Vec<u8>, b64: &str, top_row: u16, cols: u16, rows: u16) -> R<()> {
+pub fn octants(out: &mut Vec<u8>, b64: &str, (left, top): (u16, u16), cols: u16, rows: u16) -> R<()> {
     let (w, h, rgb) = decode_rgb(b64)?;
     let (gw, gh) = (cols as usize * 2, rows as usize * 4);
     let px = downsample(w, h, &rgb, gw, gh);
     let mut utf8 = [0u8; 4];
     for y in 0..rows as usize {
-        write!(out, "\x1b[{};1H", top_row as usize + y + 1)?;
+        write!(out, "\x1b[{};{}H", top as usize + y + 1, left + 1)?;
         let (mut fg, mut bg) = (None, None);
         for x in 0..cols as usize {
             let mut cell = [[0u8; 3]; 8];
