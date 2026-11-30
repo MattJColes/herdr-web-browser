@@ -142,7 +142,7 @@ enum Cmd {
     /// argument prints the current one.
     Viewport {
         spec: Option<String>,
-        /// Device pixel ratio (default: the device's, else 1).
+        /// Device pixel ratio (default: the device's, else the screen's).
         #[arg(long)]
         dpr: Option<f64>,
         /// Mobile layout and touch events.
@@ -716,7 +716,7 @@ fn run(cli: Cli) -> R<()> {
                     None
                 }
                 Some(spec) => {
-                    let e = emulation::parse(spec, dpr, mobile)?;
+                    let e = emulation::parse(spec, dpr, mobile, render::display_scale(&cfg).unwrap_or(1.0))?;
                     e.apply(&mut p.cdp, &p.session)?;
                     state::update(|s| s.emulation.insert(id.clone(), e.clone()))?;
                     Some(e)

@@ -45,8 +45,9 @@ pub fn device_names() -> String {
     DEVICES.iter().map(|d| d.name).collect::<Vec<_>>().join(", ")
 }
 
-/// `WIDTHxHEIGHT` (CSS px) or a device name; `dpr` and `mobile` override either.
-pub fn parse(spec: &str, dpr: Option<f64>, mobile: bool) -> R<Emulation> {
+/// `WIDTHxHEIGHT` (CSS px) or a device name; `dpr` and `mobile` override either. A size
+/// without `dpr` renders at `screen` (the display's scale), so it stays sharp on HiDPI.
+pub fn parse(spec: &str, dpr: Option<f64>, mobile: bool, screen: f64) -> R<Emulation> {
     let spec = spec.trim().to_lowercase();
     if let Some(d) = DEVICES.iter().find(|d| d.name == spec) {
         return Ok(Emulation {
@@ -64,7 +65,7 @@ pub fn parse(spec: &str, dpr: Option<f64>, mobile: bool) -> R<Emulation> {
     if !(100..=8000).contains(&width) || !(100..=8000).contains(&height) {
         return Err(format!("viewport: {width}x{height} is outside 100..8000 px").into());
     }
-    let dpr = dpr.unwrap_or(1.0);
+    let dpr = dpr.unwrap_or(screen);
     if !(0.5..=4.0).contains(&dpr) {
         return Err(format!("viewport: --dpr {dpr} is outside 0.5..4").into());
     }
@@ -130,23 +131,30 @@ mod tests {
 
     #[test]
     fn sizes_and_devices_parse() {
-        let e = parse("390x844", None, false).unwrap();
+        let e = parse("390x844", None, false, 1.0).unwrap();
         assert_eq!((e.width, e.height, e.dpr, e.mobile, e.name), (390, 844, 1.0, false, None));
-        let e = parse("1280x800", Some(2.0), true).unwrap();
+        let e = parse("1280x800", Some(2.0), true, 1.0).unwrap();
         assert_eq!((e.dpr, e.mobile), (2.0, true));
-        let e = parse("iPhone", None, false).unwrap();
+        let e = parse("iPhone", None, false, 1.0).unwrap();
         assert_eq!((e.width, e.height, e.dpr, e.mobile), (393, 852, 3.0, true));
         assert!(e.user_agent.unwrap().contains("iPhone"));
-        assert_eq!(parse("laptop", None, false).unwrap().user_agent, None);
+        assert_eq!(parse("laptop", None, false, 1.0).unwrap().user_agent, None);
     }
 
     #[test]
     fn bad_specs_are_refused_with_the_choices() {
-        let e = parse("phone", None, false).unwrap_err().to_string();
+        let e = parse("phone", None, false, 1.0).unwrap_err().to_string();
         assert!(e.contains("iphone, iphone-se, pixel"), "{e}");
-        assert!(parse("10x10", None, false).is_err());
-        assert!(parse("800x600", Some(9.0), false).is_err());
-        assert!(parse("800by600", None, false).is_err());
+        assert!(parse("10x10", None, false, 1.0).is_err());
+        assert!(parse("800x600", Some(9.0), false, 1.0).is_err());
+        assert!(parse("800by600", None, false, 1.0).is_err());
+    }
+
+    #[test]
+    fn sizes_default_to_the_screen_scale() {
+        assert_eq!(parse("390x844", None, false, 2.0).unwrap().dpr, 2.0);
+        assert_eq!(parse("390x844", Some(1.0), false, 2.0).unwrap().dpr, 1.0);
+        assert_eq!(parse("laptop", None, false, 2.0).unwrap().dpr, 1.0);
     }
 
     #[test]
@@ -166,15 +174,15 @@ mod tests {
 
     #[test]
     fn overrides_apply_to_named_devices() {
-        let e = parse("laptop", Some(2.0), true).unwrap();
+        let e = parse("laptop", Some(2.0), true, 1.0).unwrap();
         assert_eq!((e.dpr, e.mobile), (2.0, true));
-        let e = parse("iphone", Some(1.0), false).unwrap();
+        let e = parse("iphone", Some(1.0), false, 1.0).unwrap();
         assert_eq!((e.dpr, e.mobile), (1.0, true));
     }
 
     #[test]
     fn labels() {
-        assert_eq!(parse("ipad", None, false).unwrap().label(), "ipad (820x1180 @2x)");
-        assert_eq!(parse("390x844", None, true).unwrap().label(), "390x844 @1x, mobile");
+        assert_eq!(parse("ipad", None, false, 1.0).unwrap().label(), "ipad (820x1180 @2x)");
+        assert_eq!(parse("390x844", None, true, 1.0).unwrap().label(), "390x844 @1x, mobile");
     }
 }

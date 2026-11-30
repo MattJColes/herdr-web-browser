@@ -1429,12 +1429,12 @@ mod tests {
     #[test]
     fn an_emulated_device_replaces_the_pane_size_and_fits_its_frames() {
         let pane = StreamSize { viewport: (600, 400), dpr: 2.0, max_frame: (1200, 800), jpeg: true, emu: None, zoom: 1.0 };
-        let iphone = crate::emulation::parse("iphone", None, false).unwrap();
+        let iphone = crate::emulation::parse("iphone", None, false, 1.0).unwrap();
         let s = pane.clone().emulating(iphone.clone());
         assert_eq!((s.viewport, s.dpr, s.jpeg), ((393, 852), 3.0, true));
         assert_eq!(s.max_frame, (369, 800));
         assert_eq!(s.emu, Some(iphone));
-        let small = crate::emulation::parse("400x300", None, false).unwrap();
+        let small = crate::emulation::parse("400x300", None, false, 1.0).unwrap();
         assert_eq!(pane.emulating(small).max_frame, (400, 300));
     }
 
