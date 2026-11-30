@@ -160,8 +160,9 @@ fn search(search_url: &str, query: &str) -> String {
     format!("{search_url}{q}")
 }
 
-/// Turns what someone typed into a URL. Text that can't be an address (spaces, or a single word
-/// that isn't a local host) becomes a search, and a leading `?` always searches.
+/// Turns what someone typed into a URL. Only a leading `?` or text with whitespace is searched,
+/// so a bare word like `devbox` or `go/doc` is opened as a host and fails loudly rather than
+/// leaking intranet names to the search engine. An absolute path opens as a local file.
 pub fn normalize_url(url: &str, search_url: &str) -> String {
     let url = url.trim();
     if let Some(q) = url.strip_prefix('?') {
@@ -171,13 +172,15 @@ pub fn normalize_url(url: &str, search_url: &str) -> String {
     if has_scheme {
         return url.to_string();
     }
+    if url.starts_with('/') {
+        return format!("file://{url}");
+    }
+    if url.contains(char::is_whitespace) {
+        return search(search_url, url);
+    }
     // Local dev servers rarely have TLS: localhost, loopback, LAN and *.local get http.
     let host = url.split(['/', '?', '#']).next().unwrap_or("");
     let name = host.rsplit_once(':').filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit())).map_or(host, |(h, _)| h);
-    let address_like = name == "localhost" || name.contains('.') || name.starts_with('[') || host.contains(':');
-    if url.contains(char::is_whitespace) || !address_like {
-        return search(search_url, url);
-    }
     let local = name == "localhost"
         || name.ends_with(".localhost")
         || name.ends_with(".local")
@@ -262,14 +265,21 @@ impl Page {
         Ok(())
     }
 
-    /// Headed tabs share a window, so a pane's tab is usually a hidden background tab:
-    /// hidden pages don't paint and Chrome drops synthetic input to them. Headless tabs
-    /// each have their own window and stay visible, so leave those alone.
-    fn front_if_headed(&mut self) -> R<()> {
-        if state::load()?.mode != Some(state::Mode::Headless) {
-            self.activate()?;
+    fn hidden(&mut self) -> bool {
+        self.eval("document.visibilityState").is_ok_and(|v| v == "hidden")
+    }
+
+    /// Headed tabs share a window, so a pane's tab may be a hidden background tab:
+    /// hidden pages don't paint and Chrome drops synthetic input to them. Raise it only
+    /// then: raising Chrome over the terminal lets the user's keystrokes (passwords)
+    /// land in the page. Headless tabs each have their own window and stay visible.
+    /// Returns whether the browser is headed.
+    fn front_if_hidden(&mut self) -> R<bool> {
+        let headed = state::load()?.mode != Some(state::Mode::Headless);
+        if headed && self.hidden() {
+            let _ = self.activate(); // best-effort: still attempt the input
         }
-        Ok(())
+        Ok(headed)
     }
 
     pub fn text(&mut self) -> R<String> {
@@ -299,10 +309,13 @@ impl Page {
 
     /// Real (trusted) mouse click at the element's centre.
     pub fn click(&mut self, target: &str) -> R<()> {
-        self.front_if_headed()?;
+        let headed = self.front_if_hidden()?;
         let (x, y) = self.locate(target)?;
         for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
             self.call("Input.dispatchMouseEvent", json!({ "type": kind, "x": x, "y": y, "button": "left", "buttons": 1, "clickCount": 1 }))?;
+        }
+        if headed && self.hidden() {
+            return Err("click not delivered: the tab is hidden in Chrome and could not be raised".into());
         }
         sleep(Duration::from_millis(200));
         self.wait_ready();
@@ -311,7 +324,7 @@ impl Page {
 
     /// Replace the field's contents with `text` (fill semantics), optionally pressing Enter.
     pub fn type_text(&mut self, target: &str, text: &str, submit: bool) -> R<()> {
-        self.front_if_headed()?;
+        self.front_if_hidden()?;
         let t = serde_json::to_string(target)?;
         self.eval(&script(
             "",
@@ -336,7 +349,7 @@ impl Page {
     }
 
     pub fn screenshot(&mut self, full: bool) -> R<Vec<u8>> {
-        self.front_if_headed()?;
+        self.front_if_hidden()?;
         let mut params = json!({ "format": "png" });
         if full {
             let m = self.call("Page.getLayoutMetrics", json!({}))?;
@@ -419,13 +432,33 @@ mod tests {
     }
 
     #[test]
-    fn text_that_is_not_an_address_is_searched() {
+    fn text_with_spaces_or_a_leading_question_mark_is_searched() {
         assert_eq!(normalize_url("rust borrow checker", DEFAULT_SEARCH_URL), "https://duckduckgo.com/?q=rust+borrow+checker");
-        assert_eq!(normalize_url("tokio", DEFAULT_SEARCH_URL), "https://duckduckgo.com/?q=tokio");
+        assert_eq!(normalize_url("hello world", DEFAULT_SEARCH_URL), "https://duckduckgo.com/?q=hello+world");
+        assert_eq!(normalize_url("?foo", DEFAULT_SEARCH_URL), "https://duckduckgo.com/?q=foo");
         assert_eq!(normalize_url("?example.com", DEFAULT_SEARCH_URL), "https://duckduckgo.com/?q=example.com");
         assert_eq!(normalize_url("c++ & rust", DEFAULT_SEARCH_URL), "https://duckduckgo.com/?q=c%2B%2B+%26+rust");
+    }
+
+    #[test]
+    fn single_words_and_short_links_are_opened_not_searched() {
+        for u in ["go/x", "devbox", "wiki/a/b", "tokio", "devbox:8080"] {
+            assert_eq!(normalize_url(u, DEFAULT_SEARCH_URL), format!("https://{u}"));
+        }
+    }
+
+    #[test]
+    fn addresses_are_unchanged() {
+        assert_eq!(normalize_url("localhost:3000", DEFAULT_SEARCH_URL), "http://localhost:3000");
         assert_eq!(normalize_url("  localhost:3000 ", DEFAULT_SEARCH_URL), "http://localhost:3000");
-        assert_eq!(normalize_url("devbox:8080", DEFAULT_SEARCH_URL), "https://devbox:8080");
+        assert_eq!(normalize_url("192.168.1.5", DEFAULT_SEARCH_URL), "http://192.168.1.5");
+        assert_eq!(normalize_url("example.com", DEFAULT_SEARCH_URL), "https://example.com");
+    }
+
+    #[test]
+    fn absolute_paths_open_as_files() {
+        assert_eq!(normalize_url("/tmp/report.html", DEFAULT_SEARCH_URL), "file:///tmp/report.html");
+        assert_eq!(normalize_url("/tmp/my report.html", DEFAULT_SEARCH_URL), "file:///tmp/my report.html");
     }
 
     #[test]
