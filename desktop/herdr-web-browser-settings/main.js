@@ -1,11 +1,18 @@
 // @ts-check
-// Browser settings (the live view's cog): set up agents, and copy chosen Google Chrome
-// sign-ins into the browser, picked from a searchable, tickable list of sites.
+// Browser settings (the live view's cog): set up agents, pick the page size, and copy chosen
+// Google Chrome sign-ins into the browser, picked from a searchable, tickable list of sites.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Checkbox } from "gpui-base";
-import { exec, notify, theme } from "herdr";
+import { exec, focused, notify, theme } from "herdr";
 
 const BIN = "__HERDR_BROWSER_BIN__";
+/** Quick page sizes: [id, label, `viewport` argument]. */
+const SIZES = [
+  ["mobile", "Mobile", "iphone"],
+  ["tablet", "Tablet", "ipad"],
+  ["desktop", "Desktop", "desktop"],
+  ["fit", "Fit the pane", "reset"],
+];
 
 export default class Settings extends View {
   init(_props, cx) {
@@ -26,6 +33,23 @@ export default class Settings extends View {
     this.searchFocused = false;
     this.search.on("focus", (_e, cx) => { this.searchFocused = true; cx.notify(); });
     this.search.on("blur", (_e, cx) => { this.searchFocused = false; cx.notify(); });
+    // Page size for the live view whose cog opened this: its `--owner` names the tab (none:
+    // the tab on show). The CLI validates the size; argv only, never a shell.
+    this.owner = [];
+    const view = focused()?.terminal;
+    if (view) cx.spawn(async () => {
+      const r = await exec("hc", ["get", view, "--json"]).catch(() => null);
+      const argv = r?.code === 0 ? JSON.parse(r.stdout).argv ?? [] : [];
+      const i = argv.indexOf("--owner");
+      if (argv.includes("view") && i >= 0 && argv[i + 1]) this.owner = ["--owner", argv[i + 1]];
+    });
+    this.size = InputState.new({ placeholder: "Custom: 390x844, 390x844 mobile or a device" });
+    this.size.on("submit", (_e, cx) => {
+      const [spec, flag] = this.size.value().trim().split(/\s+/);
+      if (!spec) return;
+      const mobile = flag === "mobile" || flag === "--mobile" ? ["--mobile"] : [];
+      this.act(`Page size ${spec}`, [...this.owner, "viewport", spec, ...mobile], cx);
+    });
     // Like herdr's own dialogs: focus now, and again once the overlay has settled.
     this.search.focus();
     cx.timer.after(600, () => this.search.focus());
@@ -143,6 +167,12 @@ export default class Settings extends View {
       .child(h_flex().gap(10).items_center()
         .child(div().flex_1().text_color(t.muted).child("Teach Claude Code, Codex, OpenCode and Pi to open web pages here."))
         .child(this.button(t, "agents", "Set up agents", (cx) => this.act("Setting up agents", ["install-agents"], cx), !this.busy)))
+      .child(div().h(1).bg(t.border))
+      .child(div().child("Page size"))
+      .child(h_flex().gap(6).flex_wrap().items_center()
+        .children(SIZES.map(([id, label, spec]) => this.button(t, `size-${id}`, label, (cx) => this.act(label, [...this.owner, "viewport", spec], cx), !this.busy)))
+        .child(div().flex_1().min_w(220).child(Input.new(this.size).h(30).px(10).items_center().rounded(6).border(1)
+          .border_color(t.input).bg(t.background).text_color(t.foreground))))
       .child(div().h(1).bg(t.border))
       .child(div().child("Sign in with your Google Chrome logins"))
       .child(div().text_color(t.muted).child("Tick the sites to copy from Chrome. Every agent using this browser can then use them as you, so pick only what you're happy to share."))
