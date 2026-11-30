@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.1](https://github.com/MattJColes/herdr-web-browser/compare/v1.5.0...v1.5.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* render custom viewports at the screen's scale ([#50](https://github.com/MattJColes/herdr-web-browser/issues/50)) ([3884bc7](https://github.com/MattJColes/herdr-web-browser/commit/3884bc799d52bff9fd179c4972c9de2d619f9884))
+
 ## [1.5.0](https://github.com/MattJColes/herdr-web-browser/compare/v1.4.1...v1.5.0) (2026-11-30)
 
 
