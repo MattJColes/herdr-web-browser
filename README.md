@@ -242,7 +242,7 @@ herdr-web-browser screenshot /tmp/page.png
 herdr-web-browser screenshot /tmp/all.png --full   # the whole page, scrolled content included
 herdr-web-browser pdf /tmp/page.pdf            # the page as a PDF (headless mode)
 herdr-web-browser find "Sign in"               # count matches, scroll to the next (repeat to step)
-herdr-web-browser viewport iphone              # or ipad, pixel, laptop, 390x844 --mobile; reset to fit the pane
+herdr-web-browser viewport iphone              # or iphone-se, pixel, ipad, laptop, desktop, 390x844 --mobile; reset to fit the pane
 herdr-web-browser back                         # and forward, reload
 herdr-web-browser console                      # console output and errors, with stack traces
 herdr-web-browser network                      # requests and status codes, failures first

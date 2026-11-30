@@ -46,6 +46,7 @@ export default class Browser extends View {
       this.row(t, "hb-elem", "Pick an element for agent", [...owner, "send", "element", ...to]),
       this.row(t, "hb-phone", "Viewport: iPhone", [...owner, "viewport", "iphone"]),
       this.row(t, "hb-tablet", "Viewport: iPad", [...owner, "viewport", "ipad"]),
+      this.row(t, "hb-desktop", "Viewport: desktop (1920x1080)", [...owner, "viewport", "desktop"]),
       this.row(t, "hb-fit", "Viewport: fit the pane", [...owner, "viewport", "reset"]),
       this.row(t, "hb-zoom-in", "Zoom in", [...owner, "zoom", "in"]),
       this.row(t, "hb-zoom-out", "Zoom out", [...owner, "zoom", "out"]),
