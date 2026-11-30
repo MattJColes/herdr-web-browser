@@ -92,7 +92,13 @@ fn write(path: &Path, text: &str) -> R<()> {
     }
     let name = path.file_name().ok_or_else(|| format!("{}: not a file", path.display()))?;
     let tmp = path.with_file_name(format!(".{}.herdr-web-browser.tmp", name.to_string_lossy()));
-    std::fs::write(&tmp, text)?;
+    // A leftover from a crash is ours; create_new then refuses a planted file or symlink.
+    let _ = std::fs::remove_file(&tmp);
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    std::io::Write::write_all(&mut opts.open(&tmp)?, text.as_bytes()).inspect_err(|_| drop(std::fs::remove_file(&tmp)))?;
     // Keep the user's file mode (e.g. 0600) across the replace.
     if let Ok(meta) = std::fs::metadata(&path) {
         std::fs::set_permissions(&tmp, meta.permissions()).inspect_err(|_| drop(std::fs::remove_file(&tmp)))?;
@@ -237,6 +243,9 @@ mod tests {
         write(&file, "one").unwrap();
         write(&file, "two").unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "two");
+        // An old mtime makes an unwanted rewrite visible even on coarse-timestamp filesystems.
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(old).unwrap();
         let before = std::fs::metadata(&file).unwrap().modified().unwrap();
         write(&file, "two").unwrap();
         assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), before);

@@ -376,7 +376,7 @@ impl Page {
     /// A PNG of a region in page coordinates (CSS px), as `pick` reports an element's `rect`.
     pub fn region_shot(&mut self, rect: &Value) -> R<Vec<u8>> {
         let n = |k: &str| rect[k].as_f64().unwrap_or(0.0);
-        let (w, h) = (n("width"), n("height").min(MAX_CAPTURE_DEVICE_PX / 4.0));
+        let (w, h) = (n("width").min(MAX_CAPTURE_DEVICE_PX / 4.0), n("height").min(MAX_CAPTURE_DEVICE_PX / 4.0));
         if w < 1.0 || h < 1.0 {
             return Err("the element has no visible area".into());
         }

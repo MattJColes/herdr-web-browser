@@ -89,9 +89,8 @@ impl Emulation {
             sid,
         )?;
         cdp.call("Emulation.setTouchEmulationEnabled", json!({ "enabled": self.mobile }), sid)?;
-        if let Some(ua) = &self.user_agent {
-            cdp.call("Emulation.setUserAgentOverride", json!({ "userAgent": ua }), sid)?;
-        }
+        // "" drops an earlier device's override on a long-lived session.
+        cdp.call("Emulation.setUserAgentOverride", json!({ "userAgent": self.user_agent.as_deref().unwrap_or("") }), sid)?;
         Ok(())
     }
 }
@@ -121,6 +120,7 @@ pub fn clear(cdp: &mut Cdp, session: &str) -> R<()> {
     let sid = Some(session);
     cdp.call("Emulation.clearDeviceMetricsOverride", json!({}), sid)?;
     cdp.call("Emulation.setTouchEmulationEnabled", json!({ "enabled": false }), sid)?;
+    cdp.call("Emulation.setUserAgentOverride", json!({ "userAgent": "" }), sid)?;
     Ok(())
 }
 
@@ -162,6 +162,14 @@ mod tests {
         assert_eq!(zoom(1.0, "0.8").unwrap(), 0.8);
         assert!(zoom(1.0, "400%").is_err());
         assert!(zoom(1.0, "big").is_err());
+    }
+
+    #[test]
+    fn overrides_apply_to_named_devices() {
+        let e = parse("laptop", Some(2.0), true).unwrap();
+        assert_eq!((e.dpr, e.mobile), (2.0, true));
+        let e = parse("iphone", Some(1.0), false).unwrap();
+        assert_eq!((e.dpr, e.mobile), (1.0, true));
     }
 
     #[test]

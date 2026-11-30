@@ -989,6 +989,9 @@ impl View {
     fn zoom(&mut self, step: &str) -> R<bool> {
         let Some(id) = self.page.as_ref().map(|p| p.tab.id.clone()) else { return Ok(true) };
         let z = state::update(|s| -> R<f64> {
+            if s.emulation.contains_key(&id) {
+                return Err("zoom has no effect while this tab emulates a device; run `viewport reset` first".into());
+            }
             let z = crate::emulation::zoom(s.zoom.get(&id).copied().unwrap_or(1.0), step)?;
             if (z - 1.0).abs() < 1e-6 {
                 s.zoom.remove(&id);
@@ -1001,7 +1004,7 @@ impl View {
         Ok(true)
     }
 
-    /// `/text` in the address bar: a URL path never starts there without a host.
+    /// `/text` in the address bar, unless it names a file on disk (that opens as `file://`).
     fn find(&mut self, q: &str) {
         let Some(p) = self.page.as_mut() else { return };
         match p.find(q) {
@@ -1195,7 +1198,7 @@ impl View {
                 Edit::Go(url) => {
                     self.url_input = None;
                     match url.trim().strip_prefix('/') {
-                        Some(q) if !q.trim().is_empty() => self.find(q.trim()),
+                        Some(q) if !q.trim().is_empty() && !std::path::Path::new(url.trim()).exists() => self.find(q.trim()),
                         _ if !url.trim().is_empty() => self.navigate(url.trim()),
                         _ => {}
                     }

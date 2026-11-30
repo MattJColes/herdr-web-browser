@@ -686,6 +686,9 @@ fn run(cli: Cli) -> R<()> {
             let z = match level {
                 None => state::load()?.zoom.get(&id).copied().unwrap_or(1.0),
                 Some(arg) => state::update(|s| -> R<f64> {
+                    if s.emulation.contains_key(&id) {
+                        return Err("zoom has no effect while this tab emulates a device; run `viewport reset` first".into());
+                    }
                     let z = emulation::zoom(s.zoom.get(&id).copied().unwrap_or(1.0), &arg)?;
                     if (z - 1.0).abs() < 1e-6 {
                         s.zoom.remove(&id);
