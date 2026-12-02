@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.1](https://github.com/MattJColes/herdr-web-browser/compare/v1.6.0...v1.6.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **deps:** Bump the cargo-minor-and-patch group with 2 updates ([#58](https://github.com/MattJColes/herdr-web-browser/issues/58)) ([5ff5e8e](https://github.com/MattJColes/herdr-web-browser/commit/5ff5e8e081e83c64a7da5f92fe79c5ed7a456b31))
+
 ## [1.6.0](https://github.com/MattJColes/herdr-web-browser/compare/v1.5.1...v1.6.0) (2026-11-30)
 
 
