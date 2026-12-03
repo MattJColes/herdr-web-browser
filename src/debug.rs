@@ -7,19 +7,28 @@ use serde_json::{Value, json};
 
 const NO_RECORDER: &str = "nothing recorded for this page yet: the recorder loads with the page, so run `herdr-web-browser reload` and try again";
 
+/// What to do about a failed extension load: only branded Chrome's refusal is fixed by install-browser.
+pub fn extension_fix(error: &str) -> &'static str {
+    if error.contains("Method not available") {
+        "; branded Chrome refuses it, so run `herdr-web-browser install-browser`, then `herdr-web-browser stop`"
+    } else {
+        ""
+    }
+}
+
 /// Why there's no recording: the extension never loaded, or this page predates it.
 fn no_recorder(extension_error: Option<&str>) -> String {
     match extension_error {
-        Some(e) => format!(
-            "the recorder extension isn't loaded in this browser ({e}); branded Chrome refuses it, so run `herdr-web-browser install-browser`, then `herdr-web-browser stop`"
-        ),
+        Some(e) => format!("the recorder extension isn't loaded in this browser ({e}){}", extension_fix(e)),
         None => NO_RECORDER.to_string(),
     }
 }
 
 fn missing_recorder() -> Box<dyn std::error::Error> {
-    let error = crate::state::load().ok().and_then(|s| s.extension_error);
-    no_recorder(error.as_deref()).into()
+    match crate::state::load() {
+        Ok(s) => no_recorder(s.extension_error.as_deref()).into(),
+        Err(e) => format!("{NO_RECORDER} (couldn't read browser state: {e})").into(),
+    }
 }
 
 /// Console output and uncaught errors, oldest first: (text, json).
@@ -95,10 +104,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn missing_extension_points_to_install_browser_not_reload() {
+    fn branded_chrome_refusal_points_to_install_browser_not_reload() {
         let msg = no_recorder(Some("Extensions.loadUnpacked: Method not available."));
         assert!(msg.contains("install-browser") && msg.contains("Method not available"));
         assert!(!msg.contains("reload"));
+    }
+
+    #[test]
+    fn other_load_errors_are_shown_without_install_browser_advice() {
+        let msg = no_recorder(Some("Manifest file is missing or unreadable"));
+        assert!(msg.contains("Manifest file is missing") && !msg.contains("install-browser"), "{msg}");
+    }
+
+    #[test]
+    fn loaded_extension_keeps_the_reload_hint() {
         assert_eq!(no_recorder(None), NO_RECORDER);
     }
 }

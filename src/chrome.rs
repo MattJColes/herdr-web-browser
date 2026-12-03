@@ -241,9 +241,7 @@ pub fn launch(mode: Mode, cfg: &Config) -> R<String> {
     // Branded Chrome answers "Method not available" here; Chrome for Testing loads it.
     let extension_error = loaded.err().map(|e| e.to_string());
     if let Some(e) = &extension_error {
-        eprintln!(
-            "herdr-web-browser: extension not loaded ({e}); send menus, console and network unavailable. Run `herdr-web-browser install-browser`, then `herdr-web-browser stop`"
-        );
+        eprintln!("herdr-web-browser: extension not loaded ({e}); send menus, console and network unavailable{}", crate::debug::extension_fix(e));
     }
     state::update(|s| {
         s.mode = Some(mode);
