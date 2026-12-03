@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.2](https://github.com/MattJColes/herdr-web-browser/compare/v1.6.1...v1.6.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* point console/network at install-browser when the extension didn't load ([#60](https://github.com/MattJColes/herdr-web-browser/issues/60)) ([97a1f5c](https://github.com/MattJColes/herdr-web-browser/commit/97a1f5c83386e95240cdf4224204733587859102))
+
 ## [1.6.1](https://github.com/MattJColes/herdr-web-browser/compare/v1.6.0...v1.6.1) (2026-12-02)
 
 
