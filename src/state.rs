@@ -145,6 +145,9 @@ pub struct State {
     /// CDP target id -> the live view's zoom factor for that tab (absent: 100%).
     #[serde(default)]
     pub zoom: BTreeMap<String, f64>,
+    /// Why the last launch couldn't load the extension (absent: it loaded).
+    #[serde(default)]
+    pub extension_error: Option<String>,
 }
 
 fn state_path(dir: &Path) -> PathBuf {

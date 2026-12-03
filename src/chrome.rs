@@ -236,12 +236,19 @@ pub fn launch(mode: Mode, cfg: &Config) -> R<String> {
         }
         sleep(Duration::from_millis(100));
     };
-    state::update(|s| s.mode = Some(mode))?;
     let ext = state::plugin_root().join("extension");
     let loaded = Cdp::connect(&url).and_then(|mut c| c.call("Extensions.loadUnpacked", json!({ "path": ext }), None));
-    if let Err(e) = loaded {
-        eprintln!("herdr-web-browser: extension not loaded ({e}); in-browser send menus unavailable");
+    // Branded Chrome answers "Method not available" here; Chrome for Testing loads it.
+    let extension_error = loaded.err().map(|e| e.to_string());
+    if let Some(e) = &extension_error {
+        eprintln!(
+            "herdr-web-browser: extension not loaded ({e}); send menus, console and network unavailable. Run `herdr-web-browser install-browser`, then `herdr-web-browser stop`"
+        );
     }
+    state::update(|s| {
+        s.mode = Some(mode);
+        s.extension_error = extension_error;
+    })?;
     if mode == Mode::Headed {
         present(&url, pid);
     }
