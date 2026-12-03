@@ -30,3 +30,29 @@ fn snapshot_type_click_round_trip() {
     let _ = std::fs::remove_dir_all(&state);
     assert_eq!(title.trim(), "hi ada");
 }
+
+#[test]
+#[ignore]
+fn console_reports_why_the_extension_did_not_load() {
+    let state = std::env::temp_dir().join(format!("hb-live-ext-{}", std::process::id()));
+    // A plugin root with no extension/ dir, so loadUnpacked fails for a reason install-browser can't fix.
+    let root = state.join("empty-root");
+    std::fs::create_dir_all(&root).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_herdr-web-browser"))
+            .args(args)
+            .env("HERDR_PLUGIN_STATE_DIR", &state)
+            .env("HERDR_PLUGIN_ROOT", &root)
+            .env_remove("HERDR_PANE_ID")
+            .output()
+            .unwrap()
+    };
+    run(&["start", "--headless"]);
+    run(&["open", "data:text/html,hi"]);
+    let out = run(&["console"]);
+    run(&["stop"]);
+    let _ = std::fs::remove_dir_all(&state);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{err}");
+    assert!(err.contains("recorder extension isn't loaded") && !err.contains("install-browser"), "{err}");
+}
