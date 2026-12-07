@@ -3,6 +3,8 @@
 
 mod agent;
 mod agent_setup;
+#[cfg(unix)]
+mod broker;
 mod browser_install;
 mod cdp;
 mod chrome;
@@ -238,6 +240,12 @@ enum Cmd {
     },
     /// Usage guide for AI agents.
     AgentHelp,
+    /// Holds Chrome's debugging pipe and shares it on a socket (`control = "pipe"`).
+    #[command(hide = true)]
+    Broker {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        chrome: Vec<String>,
+    },
     #[command(hide = true)]
     NativeHost {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
@@ -900,6 +908,10 @@ fn run(cli: Cli) -> R<()> {
             std::fs::write(state::state_dir().join("theme.json"), serde_json::to_vec_pretty(&v)?)?;
         }
         Cmd::AgentHelp => println!("{AGENT_HELP}"),
+        #[cfg(unix)]
+        Cmd::Broker { chrome } => broker::run(&chrome)?,
+        #[cfg(not(unix))]
+        Cmd::Broker { .. } => return Err("the broker needs macOS or Linux".into()),
         Cmd::NativeHost { .. } => native_host::run()?,
         Cmd::Pane => pane::run_status()?,
         Cmd::Picker => pane::run_picker()?,

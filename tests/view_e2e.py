@@ -8,6 +8,7 @@ a real agent. The browser it drives is the real one (headless, own state dir).
 
     python3 -I tests/view_e2e.py [path/to/herdr-web-browser]
     E2E_WINDOW=1 python3 -I tests/view_e2e.py   # also the window button (opens Chrome)
+    E2E_CONTROL=pipe python3 -I tests/view_e2e.py   # Chrome on the debugging pipe, no port
 """
 import fcntl
 import json
@@ -44,6 +45,10 @@ for name, body in {
 env = {k: v for k, v in os.environ.items() if not k.startswith(("HC_", "HERDR_"))}
 env.update(PATH=f"{fake}:{env['PATH']}", HERDR_PLUGIN_STATE_DIR=os.path.join(tmp, "state"),
            HERDR_PLUGIN_ROOT=ROOT, HERDR_PLUGIN_CONFIG_DIR=os.path.join(tmp, "cfg"))
+if os.environ.get("E2E_CONTROL"):
+    os.makedirs(os.path.join(tmp, "cfg"), exist_ok=True)
+    with open(os.path.join(tmp, "cfg", "config.toml"), "w") as f:
+        f.write(f'control = "{os.environ["E2E_CONTROL"]}"\n')
 
 
 def cli(*args):

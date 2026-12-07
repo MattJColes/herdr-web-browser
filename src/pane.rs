@@ -60,8 +60,8 @@ fn status_lines(msg: &str) -> Vec<String> {
     let mut lines = Vec::new();
     match chrome::endpoint().and_then(|u| Cdp::connect(&u).ok()) {
         Some(mut c) => {
-            let port = chrome::port().map(|p| p.to_string()).unwrap_or_default();
-            lines.push(format!("herdr-web-browser  ● running {mode_s}  127.0.0.1:{port}   target: {target}"));
+            let control = chrome::port().map_or_else(|| "pipe".to_string(), |p| format!("127.0.0.1:{p}"));
+            lines.push(format!("herdr-web-browser  ● running {mode_s}  {control}   target: {target}"));
             lines.push(String::new());
             for (i, t) in page::page_targets(&mut c).unwrap_or_default().iter().enumerate() {
                 let owner = st.tabs.iter().find(|(_, id)| **id == t.id).map(|(p, _)| p.as_str()).unwrap_or("-");

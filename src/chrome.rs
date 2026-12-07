@@ -1,7 +1,7 @@
 //! Find, launch, stop and mode-switch the shared Chromium.
 
 use crate::cdp::Cdp;
-use crate::state::{self, Config, Mode};
+use crate::state::{self, Config, Control, Mode};
 use crate::{R, page};
 use serde_json::json;
 use std::fs;
@@ -94,8 +94,16 @@ pub fn parse_port_file(s: &str) -> Option<(u16, String)> {
     path.starts_with('/').then(|| (port, path.to_string()))
 }
 
-/// Browser websocket URL if a browser is running and accepting connections.
+/// Browser websocket URL if a browser is running and accepting connections, or
+/// `unix:<path>` for one behind the pipe broker.
 pub fn endpoint() -> Option<String> {
+    #[cfg(unix)]
+    {
+        let sock = crate::broker::sock_path();
+        if std::os::unix::net::UnixStream::connect(&sock).is_ok() {
+            return Some(format!("unix:{}", sock.display()));
+        }
+    }
     let s = fs::read_to_string(state::profile_dir().join("DevToolsActivePort")).ok()?;
     let (port, path) = parse_port_file(&s)?;
     let addr = ([127, 0, 0, 1], port).into();
@@ -190,10 +198,19 @@ pub fn launch(mode: Mode, cfg: &Config) -> R<String> {
     let _ = fs::remove_file(profile.join("DevToolsActivePort"));
     install_native_host(&profile)?;
     let log = fs::File::options().create(true).append(true).open(state::state_dir().join("chrome.log"))?;
-    let mut cmd = Command::new(&chrome);
-    cmd.arg(format!("--user-data-dir={}", profile.display()))
+    let pipe = cfg.control.unwrap_or_default() == Control::Pipe;
+    if pipe && !cfg!(unix) {
+        return Err("control = \"pipe\" needs macOS or Linux".into());
+    }
+    // The broker owns Chrome's pipe ends, so it starts Chrome; it prints Chrome's pid.
+    let mut cmd = if pipe { Command::new(state::own_exe()?) } else { Command::new(&chrome) };
+    if pipe {
+        cmd.arg("broker").arg(&chrome).arg("--remote-debugging-pipe");
+    } else {
         // Port 0 = ephemeral; Chrome binds the DevTools listener to 127.0.0.1 only.
-        .args(["--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1"])
+        cmd.args(["--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1"]);
+    }
+    cmd.arg(format!("--user-data-dir={}", profile.display()))
         // Lets us load our unpacked extension over CDP (branded Chrome ignores --load-extension).
         .arg("--enable-unsafe-extension-debugging")
         .args(["--no-first-run", "--no-default-browser-check", "--hide-crash-restore-bubble"])
@@ -208,7 +225,7 @@ pub fn launch(mode: Mode, cfg: &Config) -> R<String> {
     if cfg!(windows) && chrome.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("msedge")) {
         cmd.args(["--disable-sync", "--disable-features=msImplicitSignin"]);
     }
-    cmd.arg("about:blank").stdin(Stdio::null()).stdout(Stdio::null()).stderr(log);
+    cmd.arg("about:blank").stdin(Stdio::null()).stdout(if pipe { Stdio::piped() } else { Stdio::null() }).stderr(log);
     // Outlive the herdr action / pane that started us.
     #[cfg(unix)]
     {
@@ -223,8 +240,15 @@ pub fn launch(mode: Mode, cfg: &Config) -> R<String> {
         const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
         cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     }
-    let child = cmd.spawn().map_err(|e| format!("launch {}: {e}", chrome.display()))?;
-    let pid = child.id();
+    let mut child = cmd.spawn().map_err(|e| format!("launch {}: {e}", chrome.display()))?;
+    let pid = match child.stdout.take() {
+        Some(out) => {
+            let mut line = String::new();
+            std::io::BufRead::read_line(&mut std::io::BufReader::new(out), &mut line)?;
+            line.trim().parse().map_err(|_| format!("Chromium did not start; see {}/chrome.log", state::state_dir().display()))?
+        }
+        None => child.id(),
+    };
 
     let deadline = Instant::now() + Duration::from_secs(20);
     let url = loop {

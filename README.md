@@ -217,6 +217,7 @@ cell_aspect = 2.6             # if the page looks stretched
 scale = 2                     # herdr desktop on Linux or Windows: your screen's scale, if it isn't 1
 install_agents = false        # herdr's startup leaves your agents' instruction files alone
 stop_when_idle = true         # stop the browser when the last pane using it closes
+control = "pipe"              # macOS and Linux: no control port, see Privacy and safety
 ```
 
 ## Troubleshooting
@@ -260,7 +261,7 @@ herdr-web-browser pick --prompt "Which row?"   # the user clicks something; you 
 ## Privacy and safety
 
 - The browser has its own profile (in `~/.local/state/herdr/plugins/herdr-web-browser/`, or `%LOCALAPPDATA%\herdr\plugins\herdr-web-browser\` on Windows). Every agent that uses the browser can reach any site you sign in to there, or import from Chrome, so only do that for sites you're happy for agents to use.
-- Chrome's control port only accepts connections from your own machine, but it has no password: any program running as you can drive the browser while it's open. If you run sandboxed agents that shouldn't have that, close the browser with `herdr-web-browser stop` when you're done.
+- Chrome's control port only accepts connections from your own machine, but it has no password: any program running as you can drive the browser while it's open. If you run sandboxed agents that shouldn't have that, set `control = "pipe"` (macOS and Linux). Chrome then opens no port: it takes commands over a pipe, which a small `herdr-web-browser broker` process shares through a socket in the plugin's state folder that only your user can open, so a sandbox that can't reach that folder can't drive the browser. Takes effect the next time the browser starts. `stop_when_idle = true` or `herdr-web-browser stop` also closes the port when you're done.
 - Web pages can't send messages to your agent. Only you can, through the view, the right-click menu or herdr.
 - Anything sent to an agent is labelled as web content, so the agent knows not to follow instructions written on the page. So is `console` output, which the page itself can write.
 

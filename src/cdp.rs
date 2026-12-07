@@ -9,19 +9,35 @@ use tungstenite::{Message, WebSocket};
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct Cdp {
-    ws: WebSocket<TcpStream>,
+    conn: Conn,
     next_id: u64,
+}
+
+enum Conn {
+    Ws(Box<WebSocket<TcpStream>>),
+    /// `unix:<path>`: the broker's socket (`control = "pipe"`), NUL-delimited JSON.
+    #[cfg(unix)]
+    Pipe {
+        stream: std::os::unix::net::UnixStream,
+        buf: Vec<u8>,
+    },
 }
 
 impl Cdp {
     pub fn connect(url: &str) -> R<Cdp> {
+        #[cfg(unix)]
+        if let Some(path) = url.strip_prefix("unix:") {
+            let stream = std::os::unix::net::UnixStream::connect(path)?;
+            stream.set_write_timeout(Some(Duration::from_secs(10)))?;
+            return Ok(Cdp { conn: Conn::Pipe { stream, buf: Vec::new() }, next_id: 0 });
+        }
         let host = url.strip_prefix("ws://").and_then(|r| r.split('/').next()).ok_or_else(|| format!("bad CDP url: {url}"))?;
         let addr = host.to_socket_addrs()?.next().ok_or("CDP host did not resolve")?;
         let stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
         stream.set_write_timeout(Some(Duration::from_secs(10)))?;
         stream.set_read_timeout(Some(Duration::from_secs(10)))?;
         let (ws, _) = tungstenite::client(url, stream).map_err(|e| format!("CDP handshake: {e}"))?;
-        Ok(Cdp { ws, next_id: 0 })
+        Ok(Cdp { conn: Conn::Ws(Box::new(ws)), next_id: 0 })
     }
 
     pub fn call(&mut self, method: &str, params: Value, session: Option<&str>) -> R<Value> {
@@ -35,15 +51,30 @@ impl Cdp {
         if let Some(s) = session {
             msg["sessionId"] = json!(s);
         }
-        self.ws.send(Message::text(msg.to_string()))?;
+        match &mut self.conn {
+            Conn::Ws(ws) => ws.send(Message::text(msg.to_string()))?,
+            #[cfg(unix)]
+            Conn::Pipe { stream, .. } => {
+                use std::io::Write;
+                let mut b = msg.to_string().into_bytes();
+                b.push(0);
+                stream.write_all(&b)?;
+            }
+        }
         Ok(self.next_id)
     }
 
     /// Next message (reply or event); `None` if nothing arrives within `timeout`.
     pub fn next_message(&mut self, timeout: Duration) -> R<Option<Value>> {
-        self.ws.get_mut().set_read_timeout(Some(timeout.max(Duration::from_millis(1))))?;
+        let timeout = Some(timeout.max(Duration::from_millis(1)));
+        let ws = match &mut self.conn {
+            Conn::Ws(ws) => ws,
+            #[cfg(unix)]
+            Conn::Pipe { stream, buf } => return next_frame(stream, buf, timeout),
+        };
+        ws.get_mut().set_read_timeout(timeout)?;
         loop {
-            return match self.ws.read() {
+            return match ws.read() {
                 Ok(Message::Text(t)) => Ok(Some(serde_json::from_str(t.as_str())?)),
                 Ok(Message::Close(_)) => Err("browser closed the CDP connection".into()),
                 Ok(_) => continue,
@@ -95,5 +126,24 @@ impl Cdp {
             return Err(m.lines().next().unwrap_or(m).to_string().into());
         }
         Ok(r.pointer("/result/value").cloned().unwrap_or(Value::Null))
+    }
+}
+
+#[cfg(unix)]
+fn next_frame(stream: &mut std::os::unix::net::UnixStream, buf: &mut Vec<u8>, timeout: Option<Duration>) -> R<Option<Value>> {
+    use std::io::Read;
+    stream.set_read_timeout(timeout)?;
+    loop {
+        if let Some(end) = buf.iter().position(|&b| b == 0) {
+            let msg: Vec<u8> = buf.drain(..=end).collect();
+            return Ok(Some(serde_json::from_slice(&msg[..end])?));
+        }
+        let mut chunk = [0u8; 64 * 1024];
+        match stream.read(&mut chunk) {
+            Ok(0) => return Err("browser closed the CDP connection".into()),
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => return Ok(None),
+            Err(e) => return Err(e.into()),
+        }
     }
 }
