@@ -308,9 +308,12 @@ fn event_json() -> R<Value> {
 fn on_pane_closed() -> R<()> {
     let ev = event_json()?;
     let Some(pane) = find(&ev, "pane_id").and_then(Value::as_str) else { return Ok(()) };
-    let Some(tab) = state::update(|s| s.tabs.remove(pane))? else { return Ok(()) };
+    let (Some(tab), idle) = state::update(|s| (s.tabs.remove(pane), s.tabs.is_empty()))? else { return Ok(()) };
     if let Some(url) = chrome::endpoint() {
         cdp::Cdp::connect(&url)?.call("Target.closeTarget", json!({ "targetId": tab }), None)?;
+    }
+    if idle && Config::load()?.stop_when_idle == Some(true) {
+        chrome::stop()?;
     }
     Ok(())
 }
