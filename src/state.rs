@@ -87,6 +87,18 @@ pub struct Config {
     /// `true`: stop the browser when the last pane using it closes, so its control port
     /// isn't left open for other programs on the machine (#62).
     pub stop_when_idle: Option<bool>,
+    /// How this plugin talks to Chrome. "pipe": no TCP port at all (macOS and Linux).
+    pub control: Option<Control>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Control {
+    /// A DevTools port on 127.0.0.1: any program running as you can drive the browser.
+    #[default]
+    Port,
+    /// `--remote-debugging-pipe` behind a socket only you can open (#62).
+    Pipe,
 }
 
 pub const DEFAULT_MAX_CHARS: usize = 20_000;
