@@ -615,6 +615,10 @@ struct View {
     frame: Option<(f64, f64, u16, u16)>,
     /// Last frame received, redrawn after the screen is cleared.
     last_frame: Option<(String, f64, f64)>,
+    /// Raw-frames path: when the last frame came in, and when a burst armed a heal (#63).
+    frame_at: Option<Instant>,
+    heal_armed: Option<Instant>,
+    healed_at: Option<Instant>,
     /// Pane size the screen was last laid out for.
     laid_out: (u16, u16),
     /// Which of the two Kitty image ids holds the frame on screen.
@@ -964,15 +968,34 @@ impl View {
         render::kitty_clear(&mut clear);
         queue!(clear, terminal::Clear(terminal::ClearType::All))?;
         self.write(clear);
+        self.repaint()
+    }
+
+    /// Send the toolbar icons and the last frame whole again. Clearing the screen frees
+    /// images nothing shows, and herdr desktop can drop them too (#63).
+    fn repaint(&mut self) -> R<()> {
         self.frame = None;
         self.drawn.clear();
-        // Clearing the screen frees images nothing shows, icons included: upload them again.
         if self.icons_ready {
             self.upload_icons()?;
         }
         self.draw_chrome()?;
         if let Some((data, w, h)) = self.last_frame.clone() {
             self.draw_frame(&data, w, h)?;
+        }
+        Ok(())
+    }
+
+    /// Raw frames are edits on an image the terminal may have lost, with replies off, so
+    /// nothing tells us. Once a burst of edits goes quiet (or runs long), send it all whole.
+    // ponytail: an animated page still gets a whole frame every HEAL_COOLDOWN; q=1 + ENOENT
+    // replies would heal only when the image is really gone, within a frame.
+    fn heal_if_due(&mut self) -> R<()> {
+        let (Some(at), Some(armed)) = (self.frame_at, self.heal_armed) else { return Ok(()) };
+        if heal_due(at.elapsed(), armed.elapsed(), self.healed_at.map(|t| t.elapsed())) {
+            self.heal_armed = None;
+            self.healed_at = Some(Instant::now());
+            self.repaint()?;
         }
         Ok(())
     }
@@ -993,6 +1016,13 @@ impl View {
         let left = Self::frame_left(c);
         queue!(pre, cursor::MoveTo(left, PAGE_TOP))?;
         let (raw, full) = (self.raw_frames, self.frame.is_none());
+        if raw {
+            let now = Instant::now();
+            if self.frame_at.is_some_and(|t| arms(now - t, full)) {
+                self.heal_armed.get_or_insert(now);
+            }
+            self.frame_at = Some(now);
+        }
         let frame =
             Out::Frame { pre, b64: data.to_string(), cols: c, img_cols: self.cells.img_cols(c), rows: r, left, renderer: self.renderer, raw, full };
         let _ = self.out.send(frame);
@@ -1327,6 +1357,22 @@ impl View {
     }
 }
 
+const BURST_GAP: Duration = Duration::from_millis(150);
+const HEAL_QUIET: Duration = Duration::from_millis(350);
+const HEAL_MAX: Duration = Duration::from_secs(4);
+/// Pages that animate (a pulsing badge) end a "burst" every few hundred ms; without this
+/// they'd get a whole frame and the icons sent again every pause.
+const HEAL_COOLDOWN: Duration = Duration::from_secs(10);
+
+/// A frame edit hot on the heels of another is a burst; a lone edit (a caret blink) isn't.
+fn arms(since_prev_frame: Duration, whole: bool) -> bool {
+    !whole && since_prev_frame < BURST_GAP
+}
+
+fn heal_due(since_frame: Duration, since_armed: Duration, since_heal: Option<Duration>) -> bool {
+    since_heal.is_none_or(|d| d >= HEAL_COOLDOWN) && (since_frame >= HEAL_QUIET || since_armed >= HEAL_MAX)
+}
+
 pub fn run(cfg: Config) -> R<()> {
     let (tx, rx): (Sender<Msg>, Receiver<Msg>) = mpsc::channel();
     let _term = Term::enter()?;
@@ -1346,6 +1392,9 @@ pub fn run(cfg: Config) -> R<()> {
         out,
         frame: None,
         last_frame: None,
+        frame_at: None,
+        heal_armed: None,
+        healed_at: None,
         laid_out: (0, 0),
         pal: Palette::DEFAULT,
         icons_ready: false,
@@ -1382,6 +1431,7 @@ fn event_loop(v: &mut View, rx: &Receiver<Msg>) -> R<()> {
     let mut last_gc = Instant::now();
     loop {
         v.relayout_if_resized()?;
+        v.heal_if_due()?;
         if last_tick.elapsed() >= Duration::from_secs(1) {
             last_tick = Instant::now();
             if let Err(e) = v.reload_theme() {
@@ -1460,6 +1510,26 @@ fn event_loop(v: &mut View, rx: &Receiver<Msg>) -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_burst_of_edits_arms_a_heal_but_a_lone_edit_or_whole_frame_does_not() {
+        assert!(arms(Duration::from_millis(16), false));
+        assert!(!arms(Duration::from_millis(16), true));
+        assert!(!arms(Duration::from_millis(500), false));
+    }
+
+    #[test]
+    fn a_heal_fires_once_frames_go_quiet_or_the_burst_runs_long() {
+        assert!(!heal_due(Duration::from_millis(16), Duration::from_secs(1), None));
+        assert!(heal_due(Duration::from_millis(350), Duration::from_millis(400), None));
+        assert!(heal_due(Duration::from_millis(16), Duration::from_secs(4), None));
+    }
+
+    #[test]
+    fn heals_are_at_least_a_cooldown_apart() {
+        assert!(!heal_due(Duration::from_millis(400), Duration::from_secs(1), Some(Duration::from_secs(3))));
+        assert!(heal_due(Duration::from_millis(400), Duration::from_secs(1), Some(HEAL_COOLDOWN)));
+    }
 
     #[test]
     fn an_emulated_device_replaces_the_pane_size_and_fits_its_frames() {
