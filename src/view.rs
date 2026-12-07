@@ -1415,12 +1415,43 @@ pub fn run(cfg: Config) -> R<()> {
     if v.renderer == Renderer::Kitty {
         let _ = v.upload_icons();
     }
+    on_hangup();
     let result = event_loop(&mut v, &rx);
     // Let the writer finish before the terminal is restored, so output doesn't interleave.
     drop(v);
     let _ = writer.join();
     result
 }
+
+/// Set when the view's terminal hangs up: herdr desktop closing its tab sends SIGHUP.
+#[cfg(unix)]
+static HUNG_UP: AtomicBool = AtomicBool::new(false);
+
+/// On hangup, release this pane's tab (see `page::release`) and exit. A watcher thread does
+/// it, not the event loop: once the terminal is gone the loop is stuck reading it.
+#[cfg(unix)]
+fn on_hangup() {
+    extern "C" fn hup(_: libc::c_int) {
+        HUNG_UP.store(true, Ordering::Relaxed);
+    }
+    unsafe {
+        libc::signal(libc::SIGHUP, hup as *const () as libc::sighandler_t);
+    }
+    std::thread::spawn(|| {
+        while !HUNG_UP.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if let Some(pane) = page::caller_pane() {
+            // The terminal is gone, so there's nowhere to show an error.
+            let _ = page::release(&pane);
+        }
+        std::process::exit(0);
+    });
+}
+
+// ponytail: Windows has no SIGHUP; a closed tab there leaves its browser tab until `stop`.
+#[cfg(not(unix))]
+fn on_hangup() {}
 
 fn event_loop(v: &mut View, rx: &Receiver<Msg>) -> R<()> {
     if std::env::var_os("HC_TERMINAL_ID").is_some() {

@@ -453,6 +453,20 @@ impl Page {
     }
 }
 
+/// A pane closed: close the tab it owned, and with `stop_when_idle` stop the browser once no
+/// pane owns one, so its control port isn't left open (#62). herdr runs this on pane.closed;
+/// herdr desktop has no such event, so the view runs it when its terminal hangs up.
+pub fn release(pane: &str) -> R<()> {
+    let (Some(tab), idle) = state::update(|s| (s.tabs.remove(pane), s.tabs.is_empty()))? else { return Ok(()) };
+    if let Some(url) = chrome::endpoint() {
+        Cdp::connect(&url)?.call("Target.closeTarget", json!({ "targetId": tab }), None)?;
+    }
+    if idle && Config::load()?.stop_when_idle == Some(true) {
+        chrome::stop()?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

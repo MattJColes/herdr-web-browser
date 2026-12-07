@@ -84,6 +84,9 @@ pub struct Config {
     pub scale: Option<f64>,
     /// `false`: herdr's startup step leaves agent instructions alone (no install-agents).
     pub install_agents: Option<bool>,
+    /// `true`: stop the browser when the last pane using it closes, so its control port
+    /// isn't left open for other programs on the machine (#62).
+    pub stop_when_idle: Option<bool>,
 }
 
 pub const DEFAULT_MAX_CHARS: usize = 20_000;

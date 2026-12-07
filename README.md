@@ -216,6 +216,7 @@ view_renderer = "blocks"      # if the view stays blank in your terminal ("kitty
 cell_aspect = 2.6             # if the page looks stretched
 scale = 2                     # herdr desktop on Linux or Windows: your screen's scale, if it isn't 1
 install_agents = false        # herdr's startup leaves your agents' instruction files alone
+stop_when_idle = true         # stop the browser when the last pane using it closes
 ```
 
 ## Troubleshooting
