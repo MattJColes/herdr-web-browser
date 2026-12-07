@@ -259,7 +259,7 @@ herdr-web-browser pick --prompt "Which row?"   # the user clicks something; you 
 ## Privacy and safety
 
 - The browser has its own profile (in `~/.local/state/herdr/plugins/herdr-web-browser/`, or `%LOCALAPPDATA%\herdr\plugins\herdr-web-browser\` on Windows). Every agent that uses the browser can reach any site you sign in to there, or import from Chrome, so only do that for sites you're happy for agents to use.
-- Chrome's control port only accepts connections from your own machine.
+- Chrome's control port only accepts connections from your own machine, but it has no password: any program running as you can drive the browser while it's open. If you run sandboxed agents that shouldn't have that, close the browser with `herdr-web-browser stop` when you're done.
 - Web pages can't send messages to your agent. Only you can, through the view, the right-click menu or herdr.
 - Anything sent to an agent is labelled as web content, so the agent knows not to follow instructions written on the page. So is `console` output, which the page itself can write.
 
