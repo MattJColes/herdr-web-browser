@@ -618,6 +618,7 @@ struct View {
     /// Raw-frames path: when the last frame came in, and when a burst armed a heal (#63).
     frame_at: Option<Instant>,
     heal_armed: Option<Instant>,
+    healed_at: Option<Instant>,
     /// Pane size the screen was last laid out for.
     laid_out: (u16, u16),
     /// Which of the two Kitty image ids holds the frame on screen.
@@ -987,11 +988,13 @@ impl View {
 
     /// Raw frames are edits on an image the terminal may have lost, with replies off, so
     /// nothing tells us. Once a burst of edits goes quiet (or runs long), send it all whole.
-    // ponytail: heals after the burst, not mid-scroll; q=1 + ENOENT replies would heal within a frame.
+    // ponytail: an animated page still gets a whole frame every HEAL_COOLDOWN; q=1 + ENOENT
+    // replies would heal only when the image is really gone, within a frame.
     fn heal_if_due(&mut self) -> R<()> {
         let (Some(at), Some(armed)) = (self.frame_at, self.heal_armed) else { return Ok(()) };
-        if heal_due(at.elapsed(), armed.elapsed()) {
+        if heal_due(at.elapsed(), armed.elapsed(), self.healed_at.map(|t| t.elapsed())) {
             self.heal_armed = None;
+            self.healed_at = Some(Instant::now());
             self.repaint()?;
         }
         Ok(())
@@ -1357,14 +1360,17 @@ impl View {
 const BURST_GAP: Duration = Duration::from_millis(150);
 const HEAL_QUIET: Duration = Duration::from_millis(350);
 const HEAL_MAX: Duration = Duration::from_secs(4);
+/// Pages that animate (a pulsing badge) end a "burst" every few hundred ms; without this
+/// they'd get a whole frame and the icons sent again every pause.
+const HEAL_COOLDOWN: Duration = Duration::from_secs(10);
 
 /// A frame edit hot on the heels of another is a burst; a lone edit (a caret blink) isn't.
 fn arms(since_prev_frame: Duration, whole: bool) -> bool {
     !whole && since_prev_frame < BURST_GAP
 }
 
-fn heal_due(since_frame: Duration, since_armed: Duration) -> bool {
-    since_frame >= HEAL_QUIET || since_armed >= HEAL_MAX
+fn heal_due(since_frame: Duration, since_armed: Duration, since_heal: Option<Duration>) -> bool {
+    since_heal.is_none_or(|d| d >= HEAL_COOLDOWN) && (since_frame >= HEAL_QUIET || since_armed >= HEAL_MAX)
 }
 
 pub fn run(cfg: Config) -> R<()> {
@@ -1388,6 +1394,7 @@ pub fn run(cfg: Config) -> R<()> {
         last_frame: None,
         frame_at: None,
         heal_armed: None,
+        healed_at: None,
         laid_out: (0, 0),
         pal: Palette::DEFAULT,
         icons_ready: false,
@@ -1513,9 +1520,15 @@ mod tests {
 
     #[test]
     fn a_heal_fires_once_frames_go_quiet_or_the_burst_runs_long() {
-        assert!(!heal_due(Duration::from_millis(16), Duration::from_secs(1)));
-        assert!(heal_due(Duration::from_millis(350), Duration::from_millis(400)));
-        assert!(heal_due(Duration::from_millis(16), Duration::from_secs(4)));
+        assert!(!heal_due(Duration::from_millis(16), Duration::from_secs(1), None));
+        assert!(heal_due(Duration::from_millis(350), Duration::from_millis(400), None));
+        assert!(heal_due(Duration::from_millis(16), Duration::from_secs(4), None));
+    }
+
+    #[test]
+    fn heals_are_at_least_a_cooldown_apart() {
+        assert!(!heal_due(Duration::from_millis(400), Duration::from_secs(1), Some(Duration::from_secs(3))));
+        assert!(heal_due(Duration::from_millis(400), Duration::from_secs(1), Some(HEAL_COOLDOWN)));
     }
 
     #[test]
