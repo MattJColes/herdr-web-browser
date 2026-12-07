@@ -67,6 +67,8 @@ impl Cdp {
     /// Next message (reply or event); `None` if nothing arrives within `timeout`.
     pub fn next_message(&mut self, timeout: Duration) -> R<Option<Value>> {
         let timeout = Some(timeout.max(Duration::from_millis(1)));
+        // On Windows there's only the WebSocket, so this match can't fail there.
+        #[allow(clippy::infallible_destructuring_match)]
         let ws = match &mut self.conn {
             Conn::Ws(ws) => ws,
             #[cfg(unix)]
