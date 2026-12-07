@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.7.0](https://github.com/MattJColes/herdr-web-browser/compare/v1.6.2...v1.7.0) (2026-12-07)
+
+
+### Features
+
+* stop_when_idle stops the browser when its last pane closes ([#66](https://github.com/MattJColes/herdr-web-browser/issues/66)) ([7964551](https://github.com/MattJColes/herdr-web-browser/commit/7964551e4695724000b726d7c061745f6df71a3a))
+
+
+### Bug Fixes
+
+* **deps:** bump serde_json to 1.0.157 for RUSTSEC-2026-0649 and 0650 ([#67](https://github.com/MattJColes/herdr-web-browser/issues/67)) ([50ffc57](https://github.com/MattJColes/herdr-web-browser/commit/50ffc574f06da2bb4a5b11f4051c02a73b4a7b88))
+* repaint the view after a burst of frame edits on herdr desktop ([#64](https://github.com/MattJColes/herdr-web-browser/issues/64)) ([dd045ac](https://github.com/MattJColes/herdr-web-browser/commit/dd045acac4e187b2fee43a19f1b8b0cf844bc4d2))
+
 ## [1.6.2](https://github.com/MattJColes/herdr-web-browser/compare/v1.6.1...v1.6.2) (2026-12-03)
 
 
