@@ -1375,6 +1375,7 @@ pub fn run(cfg: Config) -> R<()> {
 }
 
 /// Set when the view's terminal hangs up: herdr desktop closing its tab sends SIGHUP.
+#[cfg(unix)]
 static HUNG_UP: AtomicBool = AtomicBool::new(false);
 
 /// On hangup, release this pane's tab (see `page::release`) and exit. A watcher thread does
