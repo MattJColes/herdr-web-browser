@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.8.0](https://github.com/MattJColes/herdr-web-browser/compare/v1.7.0...v1.8.0) (2026-12-10)
+
+
+### Features
+
+* control = "pipe" runs Chrome without a debugging port ([#69](https://github.com/MattJColes/herdr-web-browser/issues/69)) ([04638d7](https://github.com/MattJColes/herdr-web-browser/commit/04638d7a140329dac6c9176cc9a5b9ce7f86c85a))
+
+
+### Bug Fixes
+
+* pass Cloudflare's "Verify you are human" check ([#71](https://github.com/MattJColes/herdr-web-browser/issues/71)) ([52f82d2](https://github.com/MattJColes/herdr-web-browser/commit/52f82d2fc6f54f9285a46a4b99b0877b5b8502a1))
+
 ## [1.7.0](https://github.com/MattJColes/herdr-web-browser/compare/v1.6.2...v1.7.0) (2026-12-07)
 
 
