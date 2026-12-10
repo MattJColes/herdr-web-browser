@@ -169,6 +169,81 @@ check("next tab", state()["tabs"][OWNER] != mine)
 key(b"\x10")  # ctrl+p
 check("previous tab", state()["tabs"][OWNER] == mine)
 
+# Editing: a paste arrives whole, ctrl chords edit instead of typing their letter (#72).
+cli("open", "data:text/html,<form onsubmit='window.sent=(window.sent||0)+1;return false'>"
+    "<textarea id=t></textarea><input id=i></form><p id=p>copy me</p>")
+cli("eval", "t.focus()")
+key(b"\x1b[200~one\ntwo\x1b[201~")
+check("paste keeps line breaks", cli("eval", "t.value") == "one\ntwo", cli("eval", "t.value"))
+cli("eval", "i.focus(); i.value = 'hello big world'")
+key(b"\x17")  # ctrl+w
+check("ctrl+w deletes a word", cli("eval", "i.value") == "hello big ", cli("eval", "i.value"))
+key(b"\x15")  # ctrl+u
+check("ctrl+u deletes to line start", cli("eval", "i.value") == "", cli("eval", "i.value"))
+key(b"\x1b[200~line one\nline two\x1b[201~")
+check("paste into an input doesn't submit", cli("eval", "!window.sent && i.value.startsWith('line one')"), cli("eval", "i.value"))
+key(b"\x01x")  # ctrl+a, then type over it
+check("ctrl+a selects all", cli("eval", "i.value") == "x", cli("eval", "i.value"))
+
+cli("eval", "getSelection().selectAllChildren(p)")
+mark = len(screen)
+key(b"\x03")  # ctrl+c
+import base64
+check("ctrl+c copies the selection (OSC 52)", b"\x1b]52;c;" + base64.b64encode(b"copy me") in screen[mark:], bytes(screen[mark:])[-120:])
+
+
+# Dialogs: shown in the address bar, answered with Enter / Esc; the page is frozen till then.
+def strip(b):
+    import re
+    return re.sub(rb"\x1b(\[[0-9;?<]*[a-zA-Z]|_G[^\x1b]*\x1b\\|\][^\x07]*\x07)", b"", bytes(b)).decode("utf8", "replace")
+
+
+def dialog_shows(text):
+    """Drawn since the last `mark()`: frames are text too, so a tail of the screen can miss it."""
+    return text in strip(screen[mark:])
+
+
+mark = len(screen)
+cli("eval", "setTimeout(() => alert('hello there'), 0)")
+pump(1.5)
+check("alert shows", dialog_shows("hello there · Enter to close"))
+key(b"\r")
+check("alert answered", cli("eval", "1 + 1") == 2)
+for answer, want in [(b"\r", True), (b"\x1b", False)]:
+    mark = len(screen)
+    cli("eval", "setTimeout(() => { window.r = confirm('sure?') }, 0)")
+    pump(1.5)
+    check("confirm shows", dialog_shows("sure? · Enter OK · Esc cancel"))
+    key(answer)
+    check(f"confirm answered {want}", cli("eval", "window.r") is want, cli("eval", "window.r"))
+cli("eval", "setTimeout(() => { window.r = prompt('name?', 'ad') }, 0)")
+pump(1.5)
+key(b"\x1b[Fa\r")  # end, type, enter
+check("prompt answered", cli("eval", "window.r") == "ada", cli("eval", "window.r"))
+
+# A key the page answers with alert(): the view mustn't wait on that key's reply.
+cli("eval", "i.focus(); i.onkeydown = e => { if (e.key === 'q') alert('from a key') }")
+mark = len(screen)
+key(b"q")
+check("alert from a key shows", dialog_shows("from a key"))
+start = time.time()
+key(b"\r")
+check("alert from a key answered", cli("eval", "2 + 2") == 4 and time.time() - start < 10)
+
+# Leaving a page that asks first: Esc stays, Enter leaves.
+cli("open", "data:text/html,<title>D</title><input id=i autofocus><script>onbeforeunload = e => { e.preventDefault(); return '' }</script>")
+pump(1)
+key(b"x")  # pages may only ask after the user did something
+for answer, stays in [(b"\x1b", True), (b"\r", False)]:
+    mark = len(screen)
+    key(b"\x0c")  # ctrl+l
+    os.write(fd, b"data:text/html,<title>E</title>left\r")
+    pump(2)
+    check("leave check shows", dialog_shows("Leave this page?"))
+    key(answer)
+    pump(1)
+    check("leave check stays" if stays else "leave check leaves", url().startswith("data:text/html,<title>D") == stays, url())
+
 # Pops a real Chrome window up over whatever you're doing, so only on request.
 if os.environ.get("E2E_WINDOW"):
     click(MODE_COL, 0)

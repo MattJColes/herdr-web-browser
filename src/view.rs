@@ -19,9 +19,72 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 enum Msg {
-    Frame { data: String, w: f64, h: f64 },
+    Frame {
+        data: String,
+        w: f64,
+        h: f64,
+    },
     Gone(String),
     Said(String),
+    /// The page opened `alert`, `confirm`, `prompt` or a "leave this page?" check.
+    Dialog(Dialog),
+    /// It closed: answered here, in Chrome's window, or by the page navigating away.
+    DialogClosed,
+    /// A background navigation finished: show the new address and title.
+    Navigated,
+}
+
+/// An open JavaScript dialog. The page is frozen until it's answered: Chrome holds every
+/// script, and every input or navigation call, behind it.
+#[derive(Debug, Clone, PartialEq)]
+struct Dialog {
+    kind: String,
+    message: String,
+    /// `prompt`'s answer, edited in the address field.
+    input: Option<UrlEdit>,
+}
+
+impl Dialog {
+    fn from_event(p: &Value) -> Dialog {
+        let kind = p["type"].as_str().unwrap_or("alert").to_string();
+        let message = one_line(p["message"].as_str().unwrap_or(""));
+        let input = (kind == "prompt").then(|| UrlEdit::new(p["defaultPrompt"].as_str().unwrap_or("")));
+        Dialog { kind, message, input }
+    }
+
+    /// What the address field shows: the question, then the keys that answer it.
+    fn label(&self) -> String {
+        let m = &self.message;
+        match self.kind.as_str() {
+            "beforeunload" => "Leave this page? Changes may not be saved · Enter leave · Esc stay".into(),
+            "confirm" => format!("{m} · Enter OK · Esc cancel"),
+            "prompt" if m.is_empty() => "Enter OK · Esc cancel: ".into(),
+            "prompt" => format!("{m}: "),
+            _ => format!("{m} · Enter to close"),
+        }
+    }
+
+    /// Enter accepts (with `prompt`'s text), Esc declines, anything else is typing.
+    fn key(&mut self, k: KeyEvent) -> Option<(bool, String)> {
+        match &mut self.input {
+            Some(e) => match e.key(k) {
+                Edit::Go(text) => Some((true, text)),
+                Edit::Cancel => Some((false, String::new())),
+                Edit::Editing => None,
+            },
+            None => match k.code {
+                KeyCode::Enter => Some((true, String::new())),
+                KeyCode::Esc => Some((false, String::new())),
+                _ => None,
+            },
+        }
+    }
+}
+
+/// Text for a one-line field: line breaks become spaces, other control characters go.
+fn one_line(s: &str) -> String {
+    let joined = s.split(['\r', '\n']).map(str::trim).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
+    joined.chars().filter(|c| !c.is_control()).collect()
 }
 
 /// What a stream shows: the page's emulated viewport (CSS px, headless only) and the
@@ -73,8 +136,11 @@ fn octant_stream_size(cols: u16, rows: u16, jpeg: bool) -> StreamSize {
     StreamSize { viewport, dpr: 1.0, max_frame: viewport, jpeg, emu: None, zoom: 1.0 }
 }
 
-/// Screencast `target` on its own connection until `stop`; acks every frame.
-fn stream(url: String, target: String, size: StreamSize, headless: bool, tx: Sender<Msg>, stop: Arc<AtomicBool>) {
+/// Screencast `target` on its own connection until `stop`; acks every frame. Also watches for
+/// JavaScript dialogs and answers them from `answers`: Chrome only takes the answer from a
+/// session that had the Page domain on when the dialog opened, and the view's own connection
+/// may be the one stuck waiting behind it.
+fn stream(url: String, target: String, size: StreamSize, headless: bool, tx: Sender<Msg>, answers: Receiver<(bool, String)>, stop: Arc<AtomicBool>) {
     let run = || -> R<()> {
         let mut c = Cdp::connect(&url)?;
         let r = c.call("Target.attachToTarget", json!({ "targetId": target, "flatten": true }), None)?;
@@ -107,11 +173,26 @@ fn stream(url: String, target: String, size: StreamSize, headless: bool, tx: Sen
             )
         };
         apply(&mut c)?;
+        // Before the screencast: a frame read past while waiting for a reply goes unacked,
+        // and Chrome sends no more until it is.
+        c.call("Page.enable", json!({}), Some(&sid))?;
         screencast(&mut c)?;
         let mut reapplied = Instant::now();
         while !stop.load(Ordering::Relaxed) {
-            let Some(m) = c.next_message(Duration::from_millis(200))? else { continue };
+            while let Ok((accept, text)) = answers.try_recv() {
+                // Not `call`: the reply can trail frames that need acking.
+                c.send("Page.handleJavaScriptDialog", json!({ "accept": accept, "promptText": text }), Some(&sid))?;
+            }
+            let Some(m) = c.next_message(Duration::from_millis(50))? else { continue };
             match m["method"].as_str() {
+                Some("Page.javascriptDialogOpening") => {
+                    if tx.send(Msg::Dialog(Dialog::from_event(&m["params"]))).is_err() {
+                        return Ok(());
+                    }
+                }
+                Some("Page.javascriptDialogClosed") => {
+                    let _ = tx.send(Msg::DialogClosed);
+                }
                 Some("Page.screencastFrame") => {
                     let p = &m["params"];
                     c.send("Page.screencastFrameAck", json!({ "sessionId": p["sessionId"] }), Some(&sid))?;
@@ -255,6 +336,19 @@ impl UrlEdit {
         self.buf.iter().collect()
     }
 
+    /// Pasted text replaces the selection, like a typed character.
+    pub fn insert(&mut self, s: &str) {
+        self.take_selection();
+        for c in s.chars() {
+            self.buf.insert(self.cur, c);
+            self.cur += 1;
+        }
+    }
+
+    fn selected_text(&self) -> Option<String> {
+        self.selection().map(|r| self.buf[r].iter().collect())
+    }
+
     /// First visible char so the cursor stays inside a `width`-wide field.
     fn scroll(&self, width: usize) -> usize {
         (self.cur + 1).saturating_sub(width.max(1))
@@ -363,6 +457,9 @@ impl Term {
     fn enter() -> R<Term> {
         terminal::enable_raw_mode()?;
         execute!(stdout(), terminal::EnterAlternateScreen, cursor::Hide, event::EnableMouseCapture)?;
+        // A paste then arrives whole (Event::Paste), not as keys: a line break in it would be
+        // Enter, submitting the form. The old Windows console can't, and keeps the keys.
+        let _ = execute!(stdout(), event::EnableBracketedPaste);
         Ok(Term)
     }
 }
@@ -374,6 +471,7 @@ impl Drop for Term {
         for id in chrome_ids() {
             let _ = write!(out, "\x1b_Ga=d,d=I,i={id},q=2\x1b\\");
         }
+        let _ = execute!(out, event::DisableBracketedPaste);
         let _ = execute!(out, event::DisableMouseCapture, cursor::Show, terminal::LeaveAlternateScreen);
         let _ = terminal::disable_raw_mode();
     }
@@ -580,6 +678,8 @@ fn clip(s: &str, n: usize) -> String {
 struct Stream {
     target: String,
     size: StreamSize,
+    /// Answers to the open dialog, for the stream thread to give Chrome.
+    answers: Sender<(bool, String)>,
     stop: Arc<AtomicBool>,
     thread: std::thread::JoinHandle<()>,
 }
@@ -640,6 +740,8 @@ struct View {
     message: String,
     message_at: Instant,
     url_input: Option<UrlEdit>,
+    /// A JavaScript dialog waiting for an answer; the page is frozen until then.
+    dialog: Option<Dialog>,
     /// When, where, and the click count (1-3) of the last left press.
     last_click: (Instant, u16, u16, u8),
 }
@@ -712,6 +814,10 @@ impl View {
         if self.page.is_none() {
             self.attach()?;
         }
+        // A new stream's session wouldn't know about the open dialog, and couldn't answer it.
+        if self.dialog.is_some() && self.streaming.is_some() {
+            return Ok(());
+        }
         let target = self.page.as_ref().map(|p| p.tab.id.clone()).unwrap_or_default();
         let size = self.stream_size();
         if let Some(st) = &self.streaming
@@ -737,9 +843,10 @@ impl View {
             let _ = p.activate();
         }
         let stop = Arc::new(AtomicBool::new(false));
+        let (answers, answers_rx) = mpsc::channel();
         let (url, tx, s2, t2, sz) = (chrome::ensure(&self.cfg)?, self.tx.clone(), stop.clone(), target.clone(), size.clone());
-        let thread = std::thread::spawn(move || stream(url, t2, sz, headless, tx, s2));
-        self.streaming = Some(Stream { target, size, stop, thread });
+        let thread = std::thread::spawn(move || stream(url, t2, sz, headless, tx, answers_rx, s2));
+        self.streaming = Some(Stream { target, size, answers, stop, thread });
         Ok(())
     }
 
@@ -748,6 +855,14 @@ impl View {
             st.stop();
         }
         self.page = None;
+        self.dialog = None;
+    }
+
+    fn answer_dialog(&mut self, accept: bool, text: String) {
+        if let Some(st) = &self.streaming {
+            let _ = st.answers.send((accept, text));
+        }
+        self.dialog = None;
     }
 
     /// The owner's mapping can change underneath us (`herdr-web-browser tab n`).
@@ -757,8 +872,13 @@ impl View {
     }
 
     fn refresh_header(&mut self) {
+        // Scripts wait on an open dialog, so reading the title would too.
+        if self.dialog.is_some() {
+            return;
+        }
         let Some(p) = self.page.as_mut() else { return };
-        let info = p.info().unwrap_or(Value::Null);
+        // Short, so a dialog that opens just now holds up the view briefly, not for 30s.
+        let Ok(info) = p.cdp.eval(&p.session, "({ url: location.href, title: document.title })", Duration::from_secs(2)) else { return };
         let tabs = page::page_targets(&mut p.cdp).unwrap_or_default();
         self.tabs = (tabs.iter().position(|t| t.id == p.tab.id).map_or(0, |i| i + 1), tabs.len());
         self.mode = state::load().ok().and_then(|s| s.mode).unwrap_or_default();
@@ -808,23 +928,35 @@ impl View {
         } else {
             l.text(" ", p.field_fg, p.field);
         }
-        match &self.url_input {
-            Some(e) => {
-                let first = e.scroll(width);
-                for i in 0..width {
-                    let idx = first + i;
-                    let ch = e.buf.get(idx).copied().unwrap_or(' ');
-                    let (fg, bg) = if idx == e.cur {
-                        (p.field, p.field_fg) // block cursor
-                    } else if e.selection().is_some_and(|r| r.contains(&idx)) {
-                        (p.field_fg, p.selection)
-                    } else {
-                        (p.field_fg, p.field)
-                    };
-                    l.text(&ch.to_string(), fg, bg);
+        let editor = |l: &mut Line, e: &UrlEdit, width: usize| {
+            let first = e.scroll(width);
+            for i in 0..width {
+                let idx = first + i;
+                let ch = e.buf.get(idx).copied().unwrap_or(' ');
+                let (fg, bg) = if idx == e.cur {
+                    (p.field, p.field_fg) // block cursor
+                } else if e.selection().is_some_and(|r| r.contains(&idx)) {
+                    (p.field_fg, p.selection)
+                } else {
+                    (p.field_fg, p.field)
+                };
+                l.text(&ch.to_string(), fg, bg);
+            }
+        };
+        match (&self.dialog, &self.url_input) {
+            // A dialog has the field until it's answered: its question, then prompt's answer.
+            (Some(d), _) => {
+                let room = if d.input.is_some() { width / 2 } else { width };
+                let label = clip(&d.label(), room);
+                let used = label.chars().count();
+                l.text(&label, p.fg, p.field);
+                match &d.input {
+                    Some(e) => editor(&mut l, e, width - used),
+                    None => l.text(&" ".repeat(width - used), p.fg, p.field),
                 }
             }
-            None => {
+            (None, Some(e)) => editor(&mut l, e, width),
+            (None, None) => {
                 let (text, fg) = self.field_text(start, width);
                 let shown = clip(&text, width);
                 let pad = width - shown.chars().count();
@@ -1040,14 +1172,26 @@ impl View {
         (col < c && y < r).then(|| ((col as f64 + 0.5) / c as f64 * w, (y as f64 + 0.5) / r as f64 * h))
     }
 
+    /// Navigation runs off the main loop, on a connection of its own: a page's "leave this
+    /// page?" check holds it until answered, and the answer has to come from this loop.
+    fn in_background(&mut self, go: impl FnOnce(&mut page::Page) -> R<Value> + Send + 'static) {
+        let Some(id) = self.page.as_ref().map(|p| p.tab.id.clone()) else { return };
+        let tx = self.tx.clone();
+        self.message.clear();
+        std::thread::spawn(move || {
+            let msg = match Config::load().and_then(|cfg| page::by_id(&cfg, &id)).and_then(|mut p| go(&mut p)) {
+                Ok(_) => Msg::Navigated,
+                // Staying on the page cancels the navigation; that's no error.
+                Err(e) if e.to_string().contains("ERR_ABORTED") => Msg::Navigated,
+                Err(e) => Msg::Said(format!("error: {e}")),
+            };
+            let _ = tx.send(msg);
+        });
+    }
+
     fn navigate(&mut self, url: &str) {
-        if let Some(p) = self.page.as_mut() {
-            match p.navigate(url) {
-                Ok(_) => self.message.clear(),
-                Err(e) => self.say(format!("error: {e}")),
-            }
-        }
-        self.refresh_header();
+        let url = url.to_string();
+        self.in_background(move |p| p.navigate(&url));
     }
 
     /// The next tick restarts the stream at the new size.
@@ -1082,17 +1226,11 @@ impl View {
     }
 
     fn history(&mut self, delta: i32) {
-        if let Some(p) = self.page.as_mut() {
-            let r = match delta {
-                0 => p.reload(),
-                d if d < 0 => p.back(),
-                _ => p.forward(),
-            };
-            if let Err(e) = r {
-                self.say(format!("error: {e}"));
-            }
-        }
-        self.refresh_header();
+        self.in_background(move |p| match delta {
+            0 => p.reload(),
+            d if d < 0 => p.back(),
+            _ => p.forward(),
+        });
     }
 
     fn mouse(&mut self, kind: &str, x: f64, y: f64, buttons: u8, clicks: u8, wheel: f64) -> R<()> {
@@ -1102,50 +1240,52 @@ impl View {
             params = json!({ "type": kind, "x": x, "y": y, "deltaX": 0, "deltaY": wheel });
         }
         let sid = p.session.clone();
-        p.cdp.call("Input.dispatchMouseEvent", params, Some(&sid))?;
+        // Sent, not called: a click that opens a dialog gets no reply until it's answered.
+        p.cdp.send("Input.dispatchMouseEvent", params, Some(&sid))?;
         Ok(())
     }
 
     fn key(&mut self, k: KeyEvent) -> R<()> {
         let Some(p) = self.page.as_mut() else { return Ok(()) };
         let sid = p.session.clone();
-        let named = |key: &str, code: &str, vk: u32| json!({ "key": key, "code": code, "windowsVirtualKeyCode": vk });
-        let base = match k.code {
-            KeyCode::Enter => json!({ "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r" }),
-            KeyCode::Backspace => named("Backspace", "Backspace", 8),
-            KeyCode::Tab => named("Tab", "Tab", 9),
-            KeyCode::Esc => named("Escape", "Escape", 27),
-            KeyCode::Left => named("ArrowLeft", "ArrowLeft", 37),
-            KeyCode::Up => named("ArrowUp", "ArrowUp", 38),
-            KeyCode::Right => named("ArrowRight", "ArrowRight", 39),
-            KeyCode::Down => named("ArrowDown", "ArrowDown", 40),
-            KeyCode::Delete => named("Delete", "Delete", 46),
-            KeyCode::Home => named("Home", "Home", 36),
-            KeyCode::End => named("End", "End", 35),
-            KeyCode::PageUp => named("PageUp", "PageUp", 33),
-            KeyCode::PageDown => named("PageDown", "PageDown", 34),
-            KeyCode::Char(c) => {
-                let s = c.to_string();
-                json!({ "key": s, "text": s, "unmodifiedText": s })
-            }
-            _ => return Ok(()),
+        for ev in key_events(k) {
+            // Sent, not called: a key that opens a dialog gets no reply until it's answered.
+            p.cdp.send("Input.dispatchKeyEvent", ev, Some(&sid))?;
+        }
+        Ok(())
+    }
+
+    /// A paste goes in whole, line breaks and all, as `type` does: typed out key by key, a
+    /// line break would be Enter and submit the form, and a stray letter could hit a shortcut.
+    fn paste(&mut self, text: &str) -> R<()> {
+        if let Some(e) = self.dialog.as_mut().and_then(|d| d.input.as_mut()).or(self.url_input.as_mut()) {
+            e.insert(&one_line(text));
+            return Ok(());
+        }
+        if self.dialog.is_some() {
+            return Ok(());
+        }
+        let Some(p) = self.page.as_mut() else { return Ok(()) };
+        let sid = p.session.clone();
+        p.cdp.send("Input.insertText", json!({ "text": text.replace("\r\n", "\n").replace('\r', "\n") }), Some(&sid))?;
+        Ok(())
+    }
+
+    /// Ctrl-C: the address bar's selection, else the page's, onto the clipboard. With nothing
+    /// selected the page gets the key, for web apps that use it (terminals, editors).
+    fn copy(&mut self, k: KeyEvent) -> R<()> {
+        let text = match (&self.url_input, self.page.as_mut()) {
+            (Some(e), _) => e.selected_text().unwrap_or_default(),
+            (None, Some(p)) => p.selection().unwrap_or_default(),
+            (None, None) => String::new(),
         };
-        let mut mods = 0;
-        if k.modifiers.contains(KeyModifiers::ALT) {
-            mods |= 1;
+        if text.is_empty() {
+            return if self.url_input.is_some() { Ok(()) } else { self.key(k) };
         }
-        if k.modifiers.contains(KeyModifiers::SHIFT) {
-            mods |= 8;
-        }
-        for kind in ["keyDown", "keyUp"] {
-            let mut ev = base.clone();
-            ev["type"] = json!(kind);
-            ev["modifiers"] = json!(mods);
-            if kind == "keyUp" {
-                ev.as_object_mut().map(|o| o.remove("text"));
-            }
-            p.cdp.call("Input.dispatchKeyEvent", ev, Some(&sid))?;
-        }
+        self.write(osc52(&text));
+        local_clipboard(text.clone());
+        let n = text.chars().count();
+        self.say(format!("✓ copied {n} character{}", if n == 1 { "" } else { "s" }));
         Ok(())
     }
 
@@ -1256,6 +1396,21 @@ impl View {
 
     /// Returns false to quit.
     fn on_key(&mut self, k: KeyEvent) -> R<bool> {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        if let Some(d) = self.dialog.as_mut() {
+            // The page can take nothing else until it's answered; quitting still works.
+            if ctrl && k.code == KeyCode::Char('q') {
+                return Ok(false);
+            }
+            if let Some((accept, text)) = d.key(k) {
+                self.answer_dialog(accept, text);
+            }
+            return Ok(true);
+        }
+        if ctrl && k.code == KeyCode::Char('c') {
+            self.copy(k)?;
+            return Ok(true);
+        }
         if let Some(edit) = self.url_input.as_mut() {
             match edit.key(k) {
                 Edit::Editing => {}
@@ -1315,6 +1470,9 @@ impl View {
             clicks = if again { n % 3 + 1 } else { 1 };
             self.last_click = (Instant::now(), m.column, m.row, clicks);
         }
+        if on_chrome && self.dialog.is_some() {
+            return Ok(true);
+        }
         if on_chrome {
             let (start, width) = self.field();
             let col = m.column.saturating_sub(start) as usize;
@@ -1333,6 +1491,10 @@ impl View {
                 }
                 return self.act(h.act, m.column);
             }
+            return Ok(true);
+        }
+        // Clicks wait behind an open dialog; Enter or Esc answers it.
+        if self.dialog.is_some() {
             return Ok(true);
         }
         if matches!(m.kind, MouseEventKind::Down(_)) {
@@ -1355,6 +1517,126 @@ impl View {
         }
         Ok(true)
     }
+}
+
+/// The editing command for a chord, named outright: Chrome only maps keys to commands itself
+/// on Linux and Windows, and a synthetic event skips macOS's text key bindings. Given commands,
+/// Chrome runs those in place of its own mapping, so nothing happens twice.
+fn edit_command(k: &KeyEvent) -> Option<&'static str> {
+    let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+    let alt = k.modifiers.contains(KeyModifiers::ALT);
+    match k.code {
+        KeyCode::Char('a') if ctrl => Some("selectAll"),
+        KeyCode::Char('u') if ctrl => Some("deleteToBeginningOfLine"),
+        KeyCode::Char('w') if ctrl => Some("deleteWordBackward"),
+        KeyCode::Char('z') if ctrl => Some("undo"),
+        KeyCode::Char('y') if ctrl => Some("redo"),
+        KeyCode::Backspace if ctrl || alt => Some("deleteWordBackward"),
+        _ => None,
+    }
+}
+
+/// `Input.dispatchKeyEvent` params for a key: its keyDown, then its keyUp.
+fn key_events(k: KeyEvent) -> Vec<Value> {
+    let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+    let named = |key: &str, code: &str, vk: u32| json!({ "key": key, "code": code, "windowsVirtualKeyCode": vk });
+    let base = match k.code {
+        KeyCode::Enter => json!({ "key": "Enter", "code": "Enter", "windowsVirtualKeyCode": 13, "text": "\r" }),
+        KeyCode::Backspace => named("Backspace", "Backspace", 8),
+        KeyCode::Tab => named("Tab", "Tab", 9),
+        KeyCode::Esc => named("Escape", "Escape", 27),
+        KeyCode::Left => named("ArrowLeft", "ArrowLeft", 37),
+        KeyCode::Up => named("ArrowUp", "ArrowUp", 38),
+        KeyCode::Right => named("ArrowRight", "ArrowRight", 39),
+        KeyCode::Down => named("ArrowDown", "ArrowDown", 40),
+        KeyCode::Delete => named("Delete", "Delete", 46),
+        KeyCode::Home => named("Home", "Home", 36),
+        KeyCode::End => named("End", "End", 35),
+        KeyCode::PageUp => named("PageUp", "PageUp", 33),
+        KeyCode::PageDown => named("PageDown", "PageDown", 34),
+        // A chord types nothing: the bare letter would land in the field (ctrl-u typed `u`).
+        KeyCode::Char(c) if ctrl => {
+            let up = c.to_ascii_uppercase();
+            match up {
+                'A'..='Z' => named(&c.to_string(), &format!("Key{up}"), up as u32),
+                '0'..='9' => named(&c.to_string(), &format!("Digit{up}"), up as u32),
+                _ => json!({ "key": c.to_string() }),
+            }
+        }
+        KeyCode::Char(c) => {
+            let s = c.to_string();
+            json!({ "key": s, "text": s, "unmodifiedText": s })
+        }
+        _ => return Vec::new(),
+    };
+    let mut mods = 0;
+    if k.modifiers.contains(KeyModifiers::ALT) {
+        mods |= 1;
+    }
+    if ctrl {
+        mods |= 2;
+    }
+    if k.modifiers.contains(KeyModifiers::SHIFT) {
+        mods |= 8;
+    }
+    let command = edit_command(&k);
+    ["keyDown", "keyUp"]
+        .into_iter()
+        .map(|kind| {
+            let mut ev = base.clone();
+            ev["type"] = json!(kind);
+            ev["modifiers"] = json!(mods);
+            if kind == "keyUp" {
+                ev.as_object_mut().map(|o| o.remove("text"));
+            } else if let Some(c) = command {
+                ev["commands"] = json!([c]);
+            }
+            ev
+        })
+        .collect()
+}
+
+/// OSC 52: the terminal puts `text` on the clipboard, over SSH too, where it supports it.
+fn osc52(text: &str) -> Vec<u8> {
+    use base64::Engine;
+    format!("\x1b]52;c;{}\x07", base64::engine::general_purpose::STANDARD.encode(text)).into_bytes()
+}
+
+/// The local clipboard too, for terminals without OSC 52. Skipped over SSH, where it
+/// would be the remote machine's.
+fn local_clipboard(text: String) {
+    use std::process::{Command, Stdio};
+    if std::env::var_os("SSH_CONNECTION").is_some() {
+        return;
+    }
+    let has = |v| std::env::var_os(v).is_some();
+    let tools: Vec<(&str, &[&str])> = if cfg!(target_os = "macos") {
+        vec![("pbcopy", &[])]
+    } else if cfg!(unix) {
+        let mut t: Vec<(&str, &[&str])> = Vec::new();
+        if has("WAYLAND_DISPLAY") {
+            t.push(("wl-copy", &[]));
+        }
+        if has("DISPLAY") {
+            t.push(("xclip", &["-selection", "clipboard"]));
+            t.push(("xsel", &["--clipboard", "--input"]));
+        }
+        t
+    } else {
+        Vec::new() // ponytail: Windows Terminal takes OSC 52; clip.exe mangles non-ASCII
+    };
+    std::thread::spawn(move || {
+        for (cmd, args) in tools {
+            let Ok(mut child) = Command::new(cmd).args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else {
+                continue;
+            };
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            let _ = child.wait();
+            return;
+        }
+    });
 }
 
 const BURST_GAP: Duration = Duration::from_millis(150);
@@ -1410,6 +1692,7 @@ pub fn run(cfg: Config) -> R<()> {
         message: String::new(),
         message_at: Instant::now(),
         url_input: None,
+        dialog: None,
         last_click: (Instant::now(), u16::MAX, u16::MAX, 0),
     };
     if v.renderer == Renderer::Kitty {
@@ -1495,6 +1778,12 @@ fn event_loop(v: &mut View, rx: &Receiver<Msg>) -> R<()> {
                     v.say(format!("view lost: {e}; reattaching"));
                 }
                 Msg::Said(s) => v.say(s),
+                Msg::Dialog(d) => {
+                    v.url_input = None;
+                    v.dialog = Some(d);
+                }
+                Msg::DialogClosed => v.dialog = None,
+                Msg::Navigated => v.refresh_header(),
             }
         }
         if let Some((data, w, h)) = latest
@@ -1510,6 +1799,7 @@ fn event_loop(v: &mut View, rx: &Receiver<Msg>) -> R<()> {
             let res = match event::read()? {
                 Event::Key(k) if k.kind == KeyEventKind::Press => v.on_key(k),
                 Event::Mouse(m) => v.on_mouse(m),
+                Event::Paste(text) => v.paste(&text).map(|()| true),
                 Event::Resize(..) => {
                     // relayout_if_resized repaints; the tick restarts the stream at the new size.
                     last_tick = Instant::now() - Duration::from_secs(10);
@@ -1541,6 +1831,65 @@ fn event_loop(v: &mut View, rx: &Receiver<Msg>) -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ctrl_chord_types_nothing_and_names_its_editing_command() {
+        let evs = key_events(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(evs.len(), 2);
+        assert_eq!(evs[0]["type"], "keyDown");
+        assert_eq!(evs[0]["modifiers"], 2);
+        assert_eq!(evs[0]["code"], "KeyU");
+        assert!(evs[0].get("text").is_none());
+        assert_eq!(evs[0]["commands"], json!(["deleteToBeginningOfLine"]));
+        assert!(evs[1].get("commands").is_none());
+        // Chords without a command still carry ctrl, for the page's own shortcuts.
+        let evs = key_events(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL));
+        assert!(evs[0].get("text").is_none() && evs[0].get("commands").is_none());
+        let evs = key_events(KeyEvent::new(KeyCode::Backspace, KeyModifiers::ALT));
+        assert_eq!(evs[0]["commands"], json!(["deleteWordBackward"]));
+    }
+
+    #[test]
+    fn a_plain_key_still_types_its_text() {
+        let evs = key_events(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::NONE));
+        assert_eq!(evs[0]["text"], "u");
+        assert_eq!(evs[0]["modifiers"], 0);
+        assert!(evs[1].get("text").is_none());
+    }
+
+    #[test]
+    fn one_line_joins_lines_with_spaces() {
+        assert_eq!(one_line("  https://a.example/x\r\n"), "https://a.example/x");
+        assert_eq!(one_line("one\ntwo\n\nthree\t"), "one two three");
+    }
+
+    #[test]
+    fn a_paste_replaces_the_address_bar_selection() {
+        let mut e = UrlEdit::new("old.example");
+        e.insert("new.example");
+        assert_eq!(e.text(), "new.example");
+        e.insert("/a");
+        assert_eq!(e.text(), "new.example/a");
+    }
+
+    #[test]
+    fn dialogs_answer_with_enter_and_esc() {
+        let press = |code| KeyEvent::new(code, KeyModifiers::NONE);
+        let mut d = Dialog::from_event(&json!({ "type": "confirm", "message": "Delete\nit?" }));
+        assert_eq!(d.label(), "Delete it? · Enter OK · Esc cancel");
+        assert_eq!(d.key(press(KeyCode::Char('y'))), None);
+        assert_eq!(d.key(press(KeyCode::Esc)), Some((false, String::new())));
+        assert_eq!(d.key(press(KeyCode::Enter)), Some((true, String::new())));
+        let mut d = Dialog::from_event(&json!({ "type": "prompt", "message": "Name?", "defaultPrompt": "ad" }));
+        d.key(press(KeyCode::End));
+        d.key(press(KeyCode::Char('a')));
+        assert_eq!(d.key(press(KeyCode::Enter)), Some((true, "ada".into())));
+    }
+
+    #[test]
+    fn copy_uses_osc_52() {
+        assert_eq!(osc52("hi"), b"\x1b]52;c;aGk=\x07");
+    }
 
     #[test]
     fn a_burst_of_edits_arms_a_heal_but_a_lone_edit_or_whole_frame_does_not() {
