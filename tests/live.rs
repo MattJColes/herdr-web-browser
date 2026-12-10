@@ -33,6 +33,18 @@ fn snapshot_type_click_round_trip() {
 
 #[test]
 #[ignore]
+fn pages_do_not_see_webdriver() {
+    let state = std::env::temp_dir().join(format!("hb-live-webdriver-{}", std::process::id()));
+    hb(&state, &["start", "--headless"]);
+    hb(&state, &["open", "data:text/html,hi"]);
+    let webdriver = hb(&state, &["eval", "navigator.webdriver"]);
+    hb(&state, &["stop"]);
+    let _ = std::fs::remove_dir_all(&state);
+    assert_eq!(webdriver.trim(), "false");
+}
+
+#[test]
+#[ignore]
 fn console_reports_why_the_extension_did_not_load() {
     let state = std::env::temp_dir().join(format!("hb-live-ext-{}", std::process::id()));
     // A plugin root with no extension/ dir, so loadUnpacked fails for a reason install-browser can't fix.

@@ -216,7 +216,13 @@ pub fn launch(mode: Mode, cfg: &Config) -> R<String> {
         .args(["--no-first-run", "--no-default-browser-check", "--hide-crash-restore-bubble"])
         // With some profiles Chrome counts its headless windows as occluded after ~1s and
         // stops painting them, which freezes the live view on its first frame.
-        .arg("--disable-backgrounding-occluded-windows");
+        .arg("--disable-backgrounding-occluded-windows")
+        // A debugging port (port 0 here) or pipe sets navigator.webdriver, and Cloudflare's
+        // "Verify you are human" then reloads forever, even for a real click by the user.
+        .arg("--disable-blink-features=AutomationControlled")
+        // The flag above shows an "unsupported command-line flag" bar in a headed window;
+        // --test-type hides that bar (Chrome's warning for every unsupported flag).
+        .arg("--test-type");
     if mode == Mode::Headless {
         cmd.args(headless_args(cfg!(target_os = "macos").then(|| crate::render::display_scale(cfg)).flatten()));
     }
