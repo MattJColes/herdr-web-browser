@@ -198,8 +198,11 @@ def strip(b):
     return re.sub(rb"\x1b(\[[0-9;?<]*[a-zA-Z]|_G[^\x1b]*\x1b\\|\][^\x07]*\x07)", b"", bytes(b)).decode("utf8", "replace")
 
 
-def dialog_shows(text):
-    """Drawn since the last `mark()`: frames are text too, so a tail of the screen can miss it."""
+def dialog_shows(text, wait=5):
+    """Drawn since `mark`: frames are text too, so a tail of the screen can miss it."""
+    end = time.time() + wait
+    while text not in strip(screen[mark:]) and time.time() < end:
+        pump(0.2)
     return text in strip(screen[mark:])
 
 
@@ -213,7 +216,7 @@ for answer, want in [(b"\r", True), (b"\x1b", False)]:
     mark = len(screen)
     cli("eval", "setTimeout(() => { window.r = confirm('sure?') }, 0)")
     pump(1.5)
-    check("confirm shows", dialog_shows("sure? · Enter OK · Esc cancel"))
+    check("confirm shows", dialog_shows("sure? · Enter OK · Esc cancel"), strip(screen[mark:])[-300:])
     key(answer)
     check(f"confirm answered {want}", cli("eval", "window.r") is want, cli("eval", "window.r"))
 cli("eval", "setTimeout(() => { window.r = prompt('name?', 'ad') }, 0)")

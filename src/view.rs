@@ -1770,7 +1770,10 @@ fn event_loop(v: &mut View, rx: &Receiver<Msg>) -> R<()> {
             v.draw_chrome()?;
         }
         let mut latest = None;
+        // Anything but a frame changes the address bar: show it now, not at the next tick.
+        let mut chrome_changed = false;
         while let Ok(m) = rx.try_recv() {
+            chrome_changed |= !matches!(m, Msg::Frame { .. });
             match m {
                 Msg::Frame { data, w, h } => latest = Some((data, w, h)),
                 Msg::Gone(e) => {
@@ -1790,6 +1793,9 @@ fn event_loop(v: &mut View, rx: &Receiver<Msg>) -> R<()> {
             && let Err(e) = v.draw_frame(&data, w, h)
         {
             v.say(format!("error: {e}"));
+        }
+        if chrome_changed {
+            v.draw_chrome()?;
         }
         if !event::poll(Duration::from_millis(30))? {
             continue;
