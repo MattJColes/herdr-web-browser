@@ -1664,7 +1664,11 @@ fn heal_due(since_frame: Duration, since_armed: Duration, since_heal: Option<Dur
     since_heal.is_none_or(|d| d >= HEAL_COOLDOWN) && (since_frame >= HEAL_QUIET || since_armed >= HEAL_MAX)
 }
 
-pub fn run(cfg: Config) -> R<()> {
+/// `close_on_exit`: close the owner's tab when this view exits and no other view shows it.
+pub fn run(cfg: Config, close_on_exit: bool) -> R<()> {
+    if let Some(owner) = page::OWNER.get() {
+        *PRESENCE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Presence::join(owner)?);
+    }
     let (tx, rx): (Sender<Msg>, Receiver<Msg>) = mpsc::channel();
     let _term = Term::enter()?;
     let (cells, renderer) = render::detect(&cfg);
@@ -1712,7 +1716,76 @@ pub fn run(cfg: Config) -> R<()> {
     // Let the writer finish before the terminal is restored, so output doesn't interleave.
     drop(v);
     let _ = writer.join();
+    if let Some(owner) = page::OWNER.get()
+        && leave(owner)
+        && close_on_exit
+        && let Err(e) = page::release(owner)
+    {
+        eprintln!("herdr-web-browser: closing the tab: {e}");
+    }
     result
+}
+
+/// This view's lock file, while it shows an owner's tab.
+static PRESENCE: std::sync::Mutex<Option<Presence>> = std::sync::Mutex::new(None);
+
+/// A view showing `owner`'s tab holds a lock on `views/<owner>.<pid>.lock` while it runs, so the
+/// last view out can tell that no other still shows the page. A lock nobody holds is a view
+/// that's gone, crashed included: no pids to outlive their process or be reused.
+struct Presence {
+    path: std::path::PathBuf,
+    file: std::fs::File,
+}
+
+fn views_dir() -> std::path::PathBuf {
+    state::state_dir().join("views")
+}
+
+/// Owners hold `:` and `/` (`w1:p2`, `devdesk/t1`): hex makes them a file name.
+fn owner_key(owner: &str) -> String {
+    owner.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
+impl Presence {
+    fn join(owner: &str) -> R<Presence> {
+        std::fs::create_dir_all(views_dir())?;
+        let path = views_dir().join(format!("{}.{}.lock", owner_key(owner), std::process::id()));
+        let file = std::fs::File::create(&path)?;
+        file.lock()?;
+        Ok(Presence { path, file })
+    }
+}
+
+/// Stop showing `owner`'s tab; true when no other view of it is still running.
+fn leave(owner: &str) -> bool {
+    if let Some(p) = PRESENCE.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        drop(p.file); // Windows won't delete a file that's still open
+        let _ = std::fs::remove_file(&p.path);
+    }
+    others_alive(owner) == 0
+}
+
+/// Views of `owner` still running; clears the files of those that are gone.
+fn others_alive(owner: &str) -> usize {
+    let prefix = format!("{}.", owner_key(owner));
+    let Ok(dir) = std::fs::read_dir(views_dir()) else { return 0 };
+    let mut alive = 0;
+    for e in dir.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        // `<key>.<pid>.lock`: the key is hex, so a dot ends it and no owner prefixes another.
+        if !name.starts_with(&prefix) || !name.ends_with(".lock") {
+            continue;
+        }
+        let Ok(f) = std::fs::File::options().write(true).open(e.path()) else { continue };
+        match f.try_lock() {
+            Ok(()) => {
+                drop(f);
+                let _ = std::fs::remove_file(e.path());
+            }
+            Err(_) => alive += 1,
+        }
+    }
+    alive
 }
 
 /// Set when the view's terminal hangs up: herdr desktop closing its tab sends SIGHUP.
@@ -1733,7 +1806,10 @@ fn on_hangup() {
         while !HUNG_UP.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(100));
         }
-        if let Some(pane) = page::caller_pane() {
+        // The pane is gone: its tab goes too, unless another view still shows it.
+        if let Some(pane) = page::caller_pane()
+            && leave(&pane)
+        {
             // The terminal is gone, so there's nowhere to show an error.
             let _ = page::release(&pane);
         }
@@ -1851,6 +1927,14 @@ fn event_loop(v: &mut View, rx: &Receiver<Msg>) -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owner_keys_are_file_names_and_never_prefix_each_other() {
+        assert_eq!(owner_key("w1:p2"), "77313a7032");
+        assert!(!owner_key("devdesk/t1").contains(['/', ':', '.']));
+        // `t1.` can't start `t10.`'s files: hex has no dot.
+        assert!(!format!("{}.1.lock", owner_key("t10")).starts_with(&format!("{}.", owner_key("t1"))));
+    }
 
     #[test]
     fn a_ctrl_chord_types_nothing_and_names_its_editing_command() {

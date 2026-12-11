@@ -15,6 +15,7 @@ import json
 import os
 import pty
 import select
+import signal
 import struct
 import subprocess
 import sys
@@ -290,6 +291,82 @@ done, status = os.waitpid(pid, os.WNOHANG)
 check("close command ends the view", done == pid and OWNER not in state()["tabs"], state()["tabs"])
 if done != pid:
     os.kill(pid, 9)
+
+# --close-on-exit: the last view out closes the page; a view still open keeps it.
+def spawn_view(*args):
+    vpid, vfd = pty.fork()
+    if vpid == 0:
+        os.execve(BIN, [BIN, "--owner", OWNER, "view", *args], env)
+    fcntl.ioctl(vfd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+    return vpid, vfd
+
+
+def drain(fds, seconds):
+    """Read every view's output: a view whose writes block can't quit."""
+    end = time.time() + seconds
+    while time.time() < end:
+        r, _, _ = select.select(fds, [], [], 0.05)
+        for f in r:
+            try:
+                os.read(f, 1 << 16)
+            except OSError:
+                pass
+
+
+def gone(vpid, fds, wait=5):
+    end = time.time() + wait
+    while time.time() < end:
+        if os.waitpid(vpid, os.WNOHANG)[0] == vpid:
+            return True
+        drain(fds, 0.2)
+    os.kill(vpid, 9)
+    os.waitpid(vpid, 0)
+    return False
+
+
+def owner_tab():
+    return state()["tabs"].get(OWNER)
+
+
+a, afd = spawn_view("--close-on-exit")
+b, bfd = spawn_view()
+drain([afd, bfd], 4)
+tab = owner_tab()
+os.write(afd, b"\x11")  # ctrl+q
+check("close-on-exit view quits", gone(a, [afd, bfd]))
+check("close-on-exit keeps a page another view shows", tab and owner_tab() == tab, state()["tabs"])
+os.write(bfd, b"\x11")
+check("a view without the flag quits", gone(b, [bfd]))
+check("a view without the flag keeps the page", owner_tab() == tab, state()["tabs"])
+
+c, cfd = spawn_view("--close-on-exit")
+drain([cfd], 4)
+os.write(cfd, b"\x11")
+check("close-on-exit view quits alone", gone(c, [cfd]))
+check("close-on-exit closes the page", owner_tab() is None, state()["tabs"])
+
+# A pane closing (hangup) closes its tab, but not while another view still shows it.
+d, dfd = spawn_view()
+e, efd = spawn_view()
+drain([dfd, efd], 4)
+tab = owner_tab()
+os.kill(d, signal.SIGHUP)
+check("hangup ends the view", gone(d, [dfd, efd]))
+check("hangup keeps a page another view shows", tab and owner_tab() == tab, state()["tabs"])
+os.kill(e, signal.SIGHUP)
+check("last view's hangup ends it", gone(e, [efd]))
+check("last view's hangup closes the page", owner_tab() is None, state()["tabs"])
+
+# A view killed outright leaves its lock file behind, unheld: it doesn't count as open.
+x, xfd = spawn_view()
+y, yfd = spawn_view("--close-on-exit")
+drain([xfd, yfd], 4)
+os.kill(x, signal.SIGKILL)
+os.waitpid(x, 0)
+os.write(yfd, b"\x11")
+check("close-on-exit view quits after a crashed one", gone(y, [yfd]))
+check("a crashed view doesn't keep the page", owner_tab() is None, state()["tabs"])
+check("lock files are cleared", os.listdir(os.path.join(tmp, "state", "views")) == [], os.listdir(os.path.join(tmp, "state", "views")))
 
 cli("stop")
 if failures:
