@@ -107,6 +107,17 @@ pub fn resolve(cfg: &Config, tab: Option<usize>, create: bool) -> R<Page> {
     } else {
         focused_tab(&mut c, &tabs)?
     };
+    attach(c, chosen, cfg)
+}
+
+/// Tab `id` on a connection of its own, for work that mustn't hold up the caller's.
+pub fn by_id(cfg: &Config, id: &str) -> R<Page> {
+    let mut c = Cdp::connect(&chrome::ensure(cfg)?)?;
+    let tab = page_targets(&mut c)?.into_iter().find(|t| t.id == id).ok_or("the tab was closed")?;
+    attach(c, tab, cfg)
+}
+
+fn attach(mut c: Cdp, chosen: Tab, cfg: &Config) -> R<Page> {
     let r = c.call("Target.attachToTarget", json!({ "targetId": chosen.id, "flatten": true }), None)?;
     let session = r["sessionId"].as_str().ok_or("attachToTarget returned no session")?.to_string();
     if let Some(e) = state::load()?.emulation.get(&chosen.id)
