@@ -247,6 +247,21 @@ for answer, stays in [(b"\x1b", True), (b"\r", False)]:
     pump(1)
     check("leave check stays" if stays else "leave check leaves", url().startswith("data:text/html,<title>D") == stays, url())
 
+# A <select>: Chrome's own option list is a popup outside the page the view can't show, so
+# the view draws one in the page. Big, at the top, so a cell near the top-left hits it.
+cli("open", "data:text/html,<select id=s style='display:block;width:100vw;height:25vh;margin:0'>"
+    "<option>apple</option><option disabled>banana</option><option>cherry</option></select>"
+    "<script>window.changes = []; s.onchange = () => changes.push(s.value)</script>")
+pump(1)
+popover = "document.documentElement.lastElementChild.matches(':popover-open')"
+click(10, 3)
+check("select opens the in-page list", cli("eval", popover) is True and cli("eval", "s.matches(':open')") is False)
+key(b"\x1b[B\r")  # down skips the disabled option, enter picks
+check("select picks with keys", cli("eval", "changes.join()") == "cherry", cli("eval", "changes.join()"))
+click(10, 3)
+key(b"\x1b")
+check("esc closes the list", cli("eval", popover) is False and cli("eval", "s.value") == "cherry")
+
 # Pops a real Chrome window up over whatever you're doing, so only on request.
 if os.environ.get("E2E_WINDOW"):
     click(MODE_COL, 0)

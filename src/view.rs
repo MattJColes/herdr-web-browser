@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
+const SELECT_JS: &str = include_str!("js/select.js");
+
 enum Msg {
     Frame {
         data: String,
@@ -176,6 +178,13 @@ fn stream(url: String, target: String, size: StreamSize, headless: bool, tx: Sen
         // Before the screencast: a frame read past while waiting for a reply goes unacked,
         // and Chrome sends no more until it is.
         c.call("Page.enable", json!({}), Some(&sid))?;
+        // Native <select> popups draw outside the page, so the view would never show them: a
+        // stand-in list drawn in the page. Old Chrome without runImmediately still streams.
+        let _ = c.call(
+            "Page.addScriptToEvaluateOnNewDocument",
+            json!({ "source": SELECT_JS, "worldName": "herdr-web-browser-select", "runImmediately": true }),
+            Some(&sid),
+        );
         screencast(&mut c)?;
         let mut reapplied = Instant::now();
         while !stop.load(Ordering::Relaxed) {
