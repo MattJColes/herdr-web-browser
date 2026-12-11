@@ -468,9 +468,25 @@ impl Page {
 /// pane owns one, so its control port isn't left open (#62). herdr runs this on pane.closed;
 /// herdr desktop has no such event, so the view runs it when its terminal hangs up.
 pub fn release(pane: &str) -> R<()> {
-    let (Some(tab), idle) = state::update(|s| (s.tabs.remove(pane), s.tabs.is_empty()))? else { return Ok(()) };
+    match state::load()?.tabs.get(pane) {
+        Some(tab) => close_tab(tab),
+        None => Ok(()),
+    }
+}
+
+/// Close tab `id` and forget it: who owned it, its emulation and zoom. A live view on it quits
+/// rather than open a fresh tab for its owner. With `stop_when_idle`, stop the browser once no
+/// pane owns a tab.
+pub fn close_tab(id: &str) -> R<()> {
+    // State first: the view checks it when its tab goes, to tell a close from a crash.
+    let idle = state::update(|s| {
+        s.tabs.retain(|_, t| t != id);
+        s.emulation.remove(id);
+        s.zoom.remove(id);
+        s.tabs.is_empty()
+    })?;
     if let Some(url) = chrome::endpoint() {
-        Cdp::connect(&url)?.call("Target.closeTarget", json!({ "targetId": tab }), None)?;
+        Cdp::connect(&url)?.call("Target.closeTarget", json!({ "targetId": id }), None)?;
     }
     if idle && Config::load()?.stop_when_idle == Some(true) {
         chrome::stop()?;

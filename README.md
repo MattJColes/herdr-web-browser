@@ -250,11 +250,14 @@ herdr-web-browser back                         # and forward, reload
 herdr-web-browser console                      # console output and errors, with stack traces
 herdr-web-browser network                      # requests and status codes, failures first
 herdr-web-browser pick --prompt "Which row?"   # the user clicks something; you get it back
+herdr-web-browser close                        # close your tab (--tab N for another); its live view closes too
 ```
 
 `viewport` emulates a screen size or device (its user agent and pixel ratio too) for that tab until `viewport reset`: the live view shows the page at that size, and every command sees it, so a screenshot is phone-sized. Sites that detect touch when they load need a `reload`. The browser menu in herdr desktop has the same switch: mobile, tablet and desktop presets, fit the pane, and a field for a custom size (`390x844`, `390x844 mobile` or a device name; Enter applies it). The live view's settings (its cog) has the same page sizes for the tab it shows.
 
 `console` and `network` read what the browser's extension recorded since the page loaded; add `--clear` to start fresh before reproducing a bug.
+
+A herdr desktop mod that names its own owners (`--owner myapp:item`) can close one page with `herdr-web-browser --owner myapp:item close`. `tabs --json` lists every tab with its owner, so tabs with no owner can be found and closed with `--tab N`. `close` never guesses: outside a herdr pane it needs `--tab` or `--owner`.
 
 `herdr-web-browser agent-help` prints the full list. Add `--json` to any command for structured output.
 
