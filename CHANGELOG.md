@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.1](https://github.com/MattJColes/herdr-web-browser/compare/v1.8.0...v1.8.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* live view paste, ctrl editing keys, copy, and JavaScript dialogs ([#73](https://github.com/MattJColes/herdr-web-browser/issues/73)) ([cb3ccd3](https://github.com/MattJColes/herdr-web-browser/commit/cb3ccd337b07456b6be36e50257ec6b9df38654f))
+
 ## [1.8.0](https://github.com/MattJColes/herdr-web-browser/compare/v1.7.0...v1.8.0) (2026-12-10)
 
 
