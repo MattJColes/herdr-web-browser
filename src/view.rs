@@ -1777,6 +1777,11 @@ fn event_loop(v: &mut View, rx: &Receiver<Msg>) -> R<()> {
             match m {
                 Msg::Frame { data, w, h } => latest = Some((data, w, h)),
                 Msg::Gone(e) => {
+                    // `close` (or a hangup) forgot the owner's tab: it was closed on purpose, so
+                    // the view goes with it rather than open a fresh tab for the owner.
+                    if v.owner.as_ref().is_some_and(|o| state::load().is_ok_and(|s| !s.tabs.contains_key(o))) {
+                        return Ok(());
+                    }
                     v.reset();
                     v.say(format!("view lost: {e}; reattaching"));
                 }

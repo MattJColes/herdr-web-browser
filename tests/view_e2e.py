@@ -263,6 +263,19 @@ check("close", done == pid)
 if done != pid:
     os.kill(pid, 9)
 
+# Closing a tab closes the live view on it, rather than the view opening a fresh one.
+pid, fd = pty.fork()
+if pid == 0:
+    os.execve(BIN, [BIN, "--owner", OWNER, "view"], env)
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+pump(4)
+cli("close")
+pump(3)
+done, status = os.waitpid(pid, os.WNOHANG)
+check("close command ends the view", done == pid and OWNER not in state()["tabs"], state()["tabs"])
+if done != pid:
+    os.kill(pid, 9)
+
 cli("stop")
 if failures:
     print("view said:", last_status())
