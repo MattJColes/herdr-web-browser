@@ -225,6 +225,10 @@ enum Cmd {
         /// Browse in a tab owned by this terminal, not the focused one (herdr desktop's + menu).
         #[arg(long)]
         own_tab: bool,
+        /// Close the tab when this view exits (ctrl+q too), unless another view still shows it.
+        /// Needs an owner: --own-tab or --owner.
+        #[arg(long)]
+        close_on_exit: bool,
     },
     /// Open the live view in a new pane beside the caller.
     Show,
@@ -885,7 +889,7 @@ fn run(cli: Cli) -> R<()> {
             let text = if done.is_empty() { "nothing to remove".to_string() } else { done.join("\n") };
             print(j, text, json!({ "removed": done }));
         }
-        Cmd::View { own_tab } => {
+        Cmd::View { own_tab, close_on_exit } => {
             if own_tab
                 && page::OWNER.get().is_none()
                 && let Some(me) = page::caller_pane()
@@ -899,12 +903,15 @@ fn run(cli: Cli) -> R<()> {
                     std::thread::spawn(move || drop(p.navigate(&home)));
                 }
             }
-            view::run(cfg)?
+            if close_on_exit && page::OWNER.get().is_none() {
+                return Err("--close-on-exit closes an owner's tab: add --own-tab or --owner NAME".into());
+            }
+            view::run(cfg, close_on_exit)?
         }
         Cmd::MenuOpen => {
             if !host::split_beside_agent()? {
                 let _ = page::OWNER.set(page::caller_pane().ok_or("no herdr terminal")?);
-                view::run(cfg)?
+                view::run(cfg, false)?
             }
         }
         Cmd::Show => {
