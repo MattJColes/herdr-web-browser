@@ -1762,11 +1762,12 @@ fn leave(owner: &str) -> bool {
         drop(p.file); // Windows won't delete a file that's still open
         let _ = std::fs::remove_file(&p.path);
     }
-    others_alive(owner) == 0
+    views_open(owner) == 0
 }
 
-/// Views of `owner` still running; clears the files of those that are gone.
-fn others_alive(owner: &str) -> usize {
+/// Live views of `owner`'s tab (any process, this one included); clears the files of views
+/// that are gone. Views without an owner, which show whichever tab has focus, aren't counted.
+pub fn views_open(owner: &str) -> usize {
     let prefix = format!("{}.", owner_key(owner));
     let Ok(dir) = std::fs::read_dir(views_dir()) else { return 0 };
     let mut alive = 0;

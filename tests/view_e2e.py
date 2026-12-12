@@ -273,8 +273,12 @@ if os.environ.get("E2E_WINDOW"):
     check("mode switch back", state()["mode"] == "headless", state().get("mode"))
 
 os.write(fd, b"\x11")  # ctrl+q
-pump(1)
-done, status = os.waitpid(pid, os.WNOHANG)
+done = 0
+for _ in range(25):  # up to 5s: a loaded machine can take more than a second to quit
+    pump(0.2)
+    done, status = os.waitpid(pid, os.WNOHANG)
+    if done == pid:
+        break
 check("close", done == pid)
 if done != pid:
     os.kill(pid, 9)
@@ -332,6 +336,8 @@ a, afd = spawn_view("--close-on-exit")
 b, bfd = spawn_view()
 drain([afd, bfd], 4)
 tab = owner_tab()
+row = next((t for t in cli("tabs") if t["owner"] == OWNER), {})
+check("tabs counts the views on a tab", row.get("views") == 2, row)
 os.write(afd, b"\x11")  # ctrl+q
 check("close-on-exit view quits", gone(a, [afd, bfd]))
 check("close-on-exit keeps a page another view shows", tab and owner_tab() == tab, state()["tabs"])
@@ -344,6 +350,7 @@ drain([cfd], 4)
 os.write(cfd, b"\x11")
 check("close-on-exit view quits alone", gone(c, [cfd]))
 check("close-on-exit closes the page", owner_tab() is None, state()["tabs"])
+check("tabs shows no views once they've gone", all(t["views"] == 0 for t in cli("tabs")), cli("tabs"))
 
 # A pane closing (hangup) closes its tab, but not while another view still shows it.
 d, dfd = spawn_view()

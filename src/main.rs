@@ -617,16 +617,23 @@ fn run(cli: Cli) -> R<()> {
                 .iter()
                 .enumerate()
                 .map(|(i, t)| {
-                    let owner = st.tabs.iter().find(|(_, id)| **id == t.id).map(|(p, _)| p.clone());
-                    json!({ "n": i + 1, "owner": owner, "mine": mine.as_deref() == Some(&t.id), "title": t.title, "url": t.url })
+                    let owners: Vec<&String> = st.tabs.iter().filter(|(_, id)| **id == t.id).map(|(p, _)| p).collect();
+                    // Live views of the tab, through any owner it has; lets a mod find tabs nothing shows.
+                    let views: usize = owners.iter().map(|o| view::views_open(o)).sum();
+                    json!({ "n": i + 1, "owner": owners.first(), "mine": mine.as_deref() == Some(&t.id), "views": views, "title": t.title, "url": t.url })
                 })
                 .collect();
             let text = rows
                 .iter()
                 .map(|r| {
                     let mark = if r["mine"] == true { "*" } else { " " };
+                    let views = match r["views"].as_u64().unwrap_or(0) {
+                        0 => String::new(),
+                        1 => "  (1 view)".into(),
+                        n => format!("  ({n} views)"),
+                    };
                     format!(
-                        "{mark}{:>2} [{}] {} — {}",
+                        "{mark}{:>2} [{}] {} — {}{views}",
                         r["n"],
                         r["owner"].as_str().unwrap_or("-"),
                         r["title"].as_str().unwrap_or(""),
