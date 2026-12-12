@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.9.0](https://github.com/MattJColes/herdr-web-browser/compare/v1.8.1...v1.9.0) (2026-12-12)
+
+
+### Features
+
+* close command closes one tab and its live view ([#75](https://github.com/MattJColes/herdr-web-browser/issues/75)) ([52d3689](https://github.com/MattJColes/herdr-web-browser/commit/52d3689baab52985e4c4b9c5bac574e6bbef4820))
+* open select drop-downs in the live view ([#77](https://github.com/MattJColes/herdr-web-browser/issues/77)) ([6061204](https://github.com/MattJColes/herdr-web-browser/commit/60612043413c83f7f3ddcc5c8b433e4524148f32))
+* tabs counts the live views showing each tab ([#72](https://github.com/MattJColes/herdr-web-browser/issues/72)) ([eebdbe0](https://github.com/MattJColes/herdr-web-browser/commit/eebdbe01aacd58a0f47764f76c69177e938830b6))
+* view --close-on-exit closes the page with its last view ([#78](https://github.com/MattJColes/herdr-web-browser/issues/78)) ([d5b60b0](https://github.com/MattJColes/herdr-web-browser/commit/d5b60b09a375452a75845ac36e9cc913b026966f))
+
+
+### Bug Fixes
+
+* + menu browser opens beside the tab it was opened from ([#79](https://github.com/MattJColes/herdr-web-browser/issues/79)) ([eebdbe0](https://github.com/MattJColes/herdr-web-browser/commit/eebdbe01aacd58a0f47764f76c69177e938830b6))
+
 ## [1.8.1](https://github.com/MattJColes/herdr-web-browser/compare/v1.8.0...v1.8.1) (2026-12-11)
 
 
