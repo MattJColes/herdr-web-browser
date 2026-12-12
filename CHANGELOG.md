@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.0](https://github.com/MattJColes/herdr-web-browser/compare/v1.9.0...v1.10.0) (2026-12-12)
+
+
+### Features
+
+* dialog command, and commands fail at once on an open dialog ([#81](https://github.com/MattJColes/herdr-web-browser/issues/81)) ([616d3c8](https://github.com/MattJColes/herdr-web-browser/commit/616d3c89b619c7cc7b7a854f8b3e2992cda9d11e))
+
 ## [1.9.0](https://github.com/MattJColes/herdr-web-browser/compare/v1.8.1...v1.9.0) (2026-12-12)
 
 
