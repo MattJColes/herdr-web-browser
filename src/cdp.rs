@@ -11,6 +11,9 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 pub struct Cdp {
     conn: Conn,
     next_id: u64,
+    /// A session whose page is showing a dialog (heard with Page on), and the dialog: calls on
+    /// it fail at once until it closes, as Chrome would hold their replies.
+    blocked: Option<(String, Value)>,
 }
 
 enum Conn {
@@ -29,7 +32,7 @@ impl Cdp {
         if let Some(path) = url.strip_prefix("unix:") {
             let stream = std::os::unix::net::UnixStream::connect(path)?;
             stream.set_write_timeout(Some(Duration::from_secs(10)))?;
-            return Ok(Cdp { conn: Conn::Pipe { stream, buf: Vec::new() }, next_id: 0 });
+            return Ok(Cdp { conn: Conn::Pipe { stream, buf: Vec::new() }, next_id: 0, blocked: None });
         }
         let host = url.strip_prefix("ws://").and_then(|r| r.split('/').next()).ok_or_else(|| format!("bad CDP url: {url}"))?;
         let addr = host.to_socket_addrs()?.next().ok_or("CDP host did not resolve")?;
@@ -37,7 +40,7 @@ impl Cdp {
         stream.set_write_timeout(Some(Duration::from_secs(10)))?;
         stream.set_read_timeout(Some(Duration::from_secs(10)))?;
         let (ws, _) = tungstenite::client(url, stream).map_err(|e| format!("CDP handshake: {e}"))?;
-        Ok(Cdp { conn: Conn::Ws(Box::new(ws)), next_id: 0 })
+        Ok(Cdp { conn: Conn::Ws(Box::new(ws)), next_id: 0, blocked: None })
     }
 
     pub fn call(&mut self, method: &str, params: Value, session: Option<&str>) -> R<Value> {
@@ -87,6 +90,11 @@ impl Cdp {
     }
 
     pub fn call_timeout(&mut self, method: &str, params: Value, session: Option<&str>, timeout: Duration) -> R<Value> {
+        if let Some((s, d)) = &self.blocked
+            && Some(s.as_str()) == session
+        {
+            return Err(Box::new(crate::dialogs::Blocked(d.clone())));
+        }
         let id = self.send(method, params, session)?;
         let deadline = Instant::now() + timeout;
         loop {
@@ -96,6 +104,18 @@ impl Cdp {
             }
             let Some(v) = self.next_message(left)? else { continue };
             if v.get("id").and_then(Value::as_u64) != Some(id) {
+                // A dialog holds this reply until it's answered (a session with Page on hears of
+                // it): say so now rather than time out.
+                if let Some(s) = session.filter(|s| v["sessionId"].as_str() == Some(s)) {
+                    match v["method"].as_str() {
+                        Some("Page.javascriptDialogOpening") => {
+                            self.blocked = Some((s.to_string(), v["params"].clone()));
+                            return Err(Box::new(crate::dialogs::Blocked(v["params"].clone())));
+                        }
+                        Some("Page.javascriptDialogClosed") => self.blocked = None,
+                        _ => {}
+                    }
+                }
                 continue; // an event or another reply
             }
             if let Some(err) = v.get("error") {

@@ -190,6 +190,23 @@ pub fn keep_std_handles_from_children() {
     }
 }
 
+/// Let `cmd` outlive the herdr action / pane that starts it.
+pub fn detach(cmd: &mut Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        keep_std_handles_from_children();
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+}
+
 pub fn launch(mode: Mode, cfg: &Config) -> R<String> {
     let mode = if mode == Mode::Headed && !has_display() { Mode::Headless } else { mode };
     let chrome = find_chrome(cfg)?;
@@ -232,20 +249,7 @@ pub fn launch(mode: Mode, cfg: &Config) -> R<String> {
         cmd.args(["--disable-sync", "--disable-features=msImplicitSignin"]);
     }
     cmd.arg("about:blank").stdin(Stdio::null()).stdout(if pipe { Stdio::piped() } else { Stdio::null() }).stderr(log);
-    // Outlive the herdr action / pane that started us.
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        keep_std_handles_from_children();
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
+    detach(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("launch {}: {e}", chrome.display()))?;
     let pid = match child.stdout.take() {
         Some(out) => {
@@ -324,11 +328,13 @@ fn bring_to_front(_pid: u32) {}
 /// Running browser's endpoint, starting a headless one if needed: a window only
 /// appears when the user asks for one (`mode headed`, the Window button).
 pub fn ensure(cfg: &Config) -> R<String> {
-    match endpoint() {
-        Some(u) => Ok(u),
-        None if restarting() => Err("the browser is restarting".into()),
-        None => launch(Mode::Headless, cfg),
-    }
+    let url = match endpoint() {
+        Some(u) => u,
+        None if restarting() => return Err("the browser is restarting".into()),
+        None => launch(Mode::Headless, cfg)?,
+    };
+    crate::dialogs::ensure();
+    Ok(url)
 }
 
 /// Held while `restart` has the browser stopped, so live views (which reconnect every

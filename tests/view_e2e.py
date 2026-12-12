@@ -59,6 +59,12 @@ def cli(*args):
     return json.loads(r.stdout) if r.stdout.strip() else None
 
 
+def cli_fails(*args):
+    """A command's error (stderr), or None when it worked."""
+    r = subprocess.run([BIN, "--owner", OWNER, *args], env=env, capture_output=True, text=True, timeout=60, check=False)
+    return r.stderr if r.returncode else None
+
+
 def state():
     with open(os.path.join(tmp, "state", "state.json")) as f:
         return json.load(f)
@@ -248,6 +254,25 @@ for answer, stays in [(b"\x1b", True), (b"\r", False)]:
     pump(1)
     check("leave check stays" if stays else "leave check leaves", url().startswith("data:text/html,<title>D") == stays, url())
 
+# An agent command the page answers with a dialog fails at once and names it (not a 30s
+# timeout); `dialog` shows and answers it.
+cli("open", "data:text/html,<title>F</title><button id=b onclick=\"window.r = confirm('go on?')\">b</button>")
+pump(1)
+start = time.time()
+err = cli_fails("click", "#b") or ""
+check("a click that opens a confirm says so", 'confirm "go on?"' in err and time.time() - start < 10, err)
+start = time.time()
+err = cli_fails("text") or ""
+check("commands fail at once while it's open", "dialog accept" in err and time.time() - start < 5, err)
+row = next((t for t in cli("tabs") if t["owner"] == OWNER), {})
+check("tabs shows the open dialog", (row.get("dialog") or {}).get("message") == "go on?", row)
+check("dialog shows it", (cli("dialog")["dialog"] or {}).get("type") == "confirm")
+check("dialog dismiss answers it", cli("dialog", "dismiss")["accepted"] is False and cli("eval", "window.r") is False)
+cli("eval", "setTimeout(() => { window.r = prompt('who?') }, 100)")
+time.sleep(0.5)
+cli("dialog", "accept", "grace")
+check("dialog accept answers a prompt", cli("eval", "window.r") == "grace", cli("eval", "window.r"))
+
 # A <select>: Chrome's own option list is a popup outside the page the view can't show, so
 # the view draws one in the page. Big, at the top, so a cell near the top-left hits it.
 cli("open", "data:text/html,<select id=s style='display:block;width:100vw;height:25vh;margin:0'>"
@@ -281,6 +306,29 @@ for _ in range(25):  # up to 5s: a loaded machine can take more than a second to
         break
 check("close", done == pid)
 if done != pid:
+    os.kill(pid, 9)
+
+# A dialog that opens while no view watches: a view opened later still shows and answers it
+# (through the dialog keeper; the view's own session never heard of it).
+cli("eval", "setTimeout(() => { window.r = prompt('later?', 'x') }, 100)")
+time.sleep(0.5)
+err = cli_fails("text") or ""
+check("a dialog with no view open blocks commands at once", 'prompt "later?"' in err, err)
+pid, fd = pty.fork()
+if pid == 0:
+    os.execve(BIN, [BIN, "--owner", OWNER, "view"], env)
+fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+mark = len(screen)
+pump(3)
+check("a view opened later shows it", dialog_shows("later?"), strip(screen[mark:])[-300:])
+key(b"\x1b[Fy\r")  # end, type, enter
+check("a view opened later answers it", cli("eval", "window.r") == "xy", cli("eval", "window.r"))
+os.write(fd, b"\x11")
+for _ in range(25):
+    pump(0.2)
+    if os.waitpid(pid, os.WNOHANG)[0] == pid:
+        break
+else:
     os.kill(pid, 9)
 
 # Closing a tab closes the live view on it, rather than the view opening a fresh one.
@@ -376,6 +424,20 @@ check("a crashed view doesn't keep the page", owner_tab() is None, state()["tabs
 check("lock files are cleared", os.listdir(os.path.join(tmp, "state", "views")) == [], os.listdir(os.path.join(tmp, "state", "views")))
 
 cli("stop")
+def keeper_running():
+    """The keeper holds its lock file for as long as it runs."""
+    try:
+        with open(os.path.join(tmp, "state", "dialogs", "keeper.lock"), "a") as f:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return False
+    except BlockingIOError:
+        return True
+
+
+end = time.time() + 5
+while keeper_running() and time.time() < end:
+    time.sleep(0.2)
+check("the dialog keeper goes with the browser", not keeper_running())
 if failures:
     print("view said:", last_status())
 print(f"\n{len(failures)} failed" if failures else "\nall passed")
