@@ -28,16 +28,24 @@ pub enum Route {
 #[derive(Default)]
 pub struct Router {
     next: u64,
-    /// broker id -> (client, the client's own id, whether it attaches a session)
-    pending: HashMap<u64, (u64, Value, bool)>,
+    /// broker id -> (client, the client's own id, the target it attaches a session to)
+    pending: HashMap<u64, (u64, Value, Option<String>)>,
     sessions: HashMap<String, u64>,
+    /// The client that turned on auto-attach for the whole browser (the dialog keeper): the
+    /// sessions Chrome then attaches are its own, and their events go to it alone. Sent to
+    /// everyone, they'd fill the socket of a client that reads little, and stall the broker.
+    auto_attach: Option<u64>,
 }
 
 impl Router {
     pub fn outgoing(&mut self, client: u64, mut msg: Value) -> Value {
+        if msg["method"] == "Target.setAutoAttach" && msg.get("sessionId").is_none() {
+            self.auto_attach = Some(client);
+        }
         if let Some(id) = msg.get("id").cloned() {
             self.next += 1;
-            let attach = msg["method"] == "Target.attachToTarget";
+            let attach = (msg["method"] == "Target.attachToTarget")
+                .then(|| msg.pointer("/params/targetId").and_then(Value::as_str).unwrap_or_default().to_string());
             self.pending.insert(self.next, (client, id, attach));
             msg["id"] = json!(self.next);
         }
@@ -47,11 +55,29 @@ impl Router {
     pub fn incoming(&mut self, mut msg: Value) -> Route {
         if let Some(id) = msg.get("id").and_then(Value::as_u64) {
             let Some((client, own, attach)) = self.pending.remove(&id) else { return Route::Drop };
-            if attach && let Some(s) = msg.pointer("/result/sessionId").and_then(Value::as_str) {
+            if attach.is_some()
+                && let Some(s) = msg.pointer("/result/sessionId").and_then(Value::as_str)
+            {
                 self.sessions.insert(s.to_string(), client);
             }
             msg["id"] = own;
             return Route::To(client, msg);
+        }
+        if msg["method"] == "Target.attachedToTarget" && msg.get("sessionId").is_none() {
+            // Over the shared root Chrome also tells of each session a client attaches itself:
+            // that one is the attaching client's, never the auto-attacher's to take over.
+            let session = msg.pointer("/params/sessionId").and_then(Value::as_str);
+            if let Some(&owner) = session.and_then(|s| self.sessions.get(s)) {
+                return Route::To(owner, msg);
+            }
+            let target = msg.pointer("/params/targetInfo/targetId").and_then(Value::as_str);
+            let attacher = self.pending.values().find(|(_, _, t)| t.is_some() && t.as_deref() == target).map(|(c, _, _)| *c);
+            if let Some(client) = attacher.or(self.auto_attach) {
+                if let Some(s) = session {
+                    self.sessions.insert(s.to_string(), client);
+                }
+                return Route::To(client, msg);
+            }
         }
         // Only the session's owner hears that it ended, as over its own WebSocket. Another
         // client (the live view) would take it for its own tab closing.
@@ -71,6 +97,9 @@ impl Router {
     /// The sessions stay ours until Chrome says they're detached, so that news goes nowhere.
     pub fn drop_client(&mut self, client: u64) -> Vec<Value> {
         self.pending.retain(|_, (c, _, _)| *c != client);
+        if self.auto_attach == Some(client) {
+            self.auto_attach = None;
+        }
         let gone: Vec<String> = self.sessions.iter().filter(|(_, c)| **c == client).map(|(s, _)| s.clone()).collect();
         gone.into_iter()
             .map(|s| {
@@ -250,6 +279,34 @@ mod tests {
         assert_eq!(r.incoming(ev.clone()), Route::To(7, ev.clone()));
         // Once it's gone, a repeat goes nowhere rather than to everyone.
         assert_eq!(r.incoming(ev), Route::Drop);
+    }
+
+    #[test]
+    fn auto_attached_sessions_belong_to_the_client_that_asked() {
+        let mut r = Router::default();
+        r.outgoing(4, json!({ "id": 1, "method": "Target.setAutoAttach", "params": { "autoAttach": true, "flatten": true } }));
+        let att = json!({ "method": "Target.attachedToTarget", "params": { "sessionId": "K", "targetInfo": { "type": "page" } } });
+        assert_eq!(r.incoming(att.clone()), Route::To(4, att));
+        let ev = json!({ "method": "Page.frameNavigated", "sessionId": "K", "params": {} });
+        assert_eq!(r.incoming(ev.clone()), Route::To(4, ev));
+        // A session another client attached stays that client's, whichever news comes first,
+        // and the auto-attacher never hears of it.
+        let m = r.outgoing(9, json!({ "id": 1, "method": "Target.attachToTarget", "params": { "targetId": "T" } }));
+        r.incoming(json!({ "id": m["id"], "result": { "sessionId": "C" } }));
+        let att = json!({ "method": "Target.attachedToTarget", "params": { "sessionId": "C", "targetInfo": { "targetId": "T" } } });
+        assert_eq!(r.incoming(att.clone()), Route::To(9, att));
+        let m = r.outgoing(9, json!({ "id": 2, "method": "Target.attachToTarget", "params": { "targetId": "T" } }));
+        let att = json!({ "method": "Target.attachedToTarget", "params": { "sessionId": "D", "targetInfo": { "targetId": "T" } } });
+        assert_eq!(r.incoming(att.clone()), Route::To(9, att));
+        r.incoming(json!({ "id": m["id"], "result": { "sessionId": "D" } }));
+        for s in ["C", "D"] {
+            let ev = json!({ "method": "Page.javascriptDialogOpening", "sessionId": s, "params": {} });
+            assert_eq!(r.incoming(ev.clone()), Route::To(9, ev));
+        }
+        assert_eq!(r.drop_client(4).len(), 1);
+        // With that client gone, a new one is everyone's news again.
+        let att = json!({ "method": "Target.attachedToTarget", "params": { "sessionId": "L" } });
+        assert_eq!(r.incoming(att.clone()), Route::All(att));
     }
 
     #[test]

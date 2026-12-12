@@ -86,7 +86,20 @@ pub struct Page {
 /// Which tab a command acts on:
 /// `--tab n` (1-based, as listed by `tabs`) > the calling pane's own tab
 /// (created on first use when `create`) > the tab the user is looking at.
+/// Fails at once while the tab shows a JavaScript dialog, which would hold up every command.
 pub fn resolve(cfg: &Config, tab: Option<usize>, create: bool) -> R<Page> {
+    let (c, chosen) = choose(cfg, tab, create)?;
+    attach(c, chosen, cfg, true)
+}
+
+/// `resolve` for the live view, which shows and answers dialogs itself.
+pub fn resolve_for_view(cfg: &Config, tab: Option<usize>, create: bool) -> R<Page> {
+    let (c, chosen) = choose(cfg, tab, create)?;
+    attach(c, chosen, cfg, false)
+}
+
+/// The tab `resolve` would act on, not attached to.
+pub fn choose(cfg: &Config, tab: Option<usize>, create: bool) -> R<(Cdp, Tab)> {
     let url = chrome::ensure(cfg)?;
     let mut c = Cdp::connect(&url)?;
     let tabs = page_targets(&mut c)?;
@@ -107,19 +120,30 @@ pub fn resolve(cfg: &Config, tab: Option<usize>, create: bool) -> R<Page> {
     } else {
         focused_tab(&mut c, &tabs)?
     };
-    attach(c, chosen, cfg)
+    Ok((c, chosen))
 }
 
-/// Tab `id` on a connection of its own, for work that mustn't hold up the caller's.
+/// Tab `id` on a connection of its own, for work that mustn't hold up the caller's (the live
+/// view's navigation, which a "leave this page?" check the view answers may hold up).
 pub fn by_id(cfg: &Config, id: &str) -> R<Page> {
     let mut c = Cdp::connect(&chrome::ensure(cfg)?)?;
     let tab = page_targets(&mut c)?.into_iter().find(|t| t.id == id).ok_or("the tab was closed")?;
-    attach(c, tab, cfg)
+    attach(c, tab, cfg, false)
 }
 
-fn attach(mut c: Cdp, chosen: Tab, cfg: &Config) -> R<Page> {
+/// `watch`: fail now if the tab shows a dialog, and hear of one the page opens later (Page on),
+/// so a call it holds up fails at once (`dialogs::Blocked`) instead of timing out.
+fn attach(mut c: Cdp, chosen: Tab, cfg: &Config, watch: bool) -> R<Page> {
     let r = c.call("Target.attachToTarget", json!({ "targetId": chosen.id, "flatten": true }), None)?;
     let session = r["sessionId"].as_str().ok_or("attachToTarget returned no session")?.to_string();
+    if watch {
+        // The keeper's note can trail an answer from the live view by a moment: believe it
+        // only if the page really is stuck.
+        if crate::dialogs::open(&chosen.id).is_some() && c.eval(&session, "1", Duration::from_millis(500)).is_err() {
+            crate::dialogs::check(&chosen.id)?;
+        }
+        c.send("Page.enable", json!({}), Some(&session))?;
+    }
     if let Some(e) = state::load()?.emulation.get(&chosen.id)
         && !shows(&mut c, &session, e)
     {
@@ -224,16 +248,18 @@ impl Page {
     }
 
     /// Wait for `document.readyState == "complete"`, tolerating context swaps mid-navigation.
-    pub fn wait_ready(&mut self) {
+    /// Stops at a dialog the page opens meanwhile: nothing else answers until it's closed.
+    pub fn wait_ready(&mut self) -> R<()> {
         let deadline = Instant::now() + Duration::from_secs(30);
         while Instant::now() < deadline {
-            if let Ok(v) = self.cdp.eval(&self.session, "document.readyState", Duration::from_secs(2))
-                && v == "complete"
-            {
-                return;
+            match self.cdp.eval(&self.session, "document.readyState", Duration::from_secs(2)) {
+                Ok(v) if v == "complete" => return Ok(()),
+                Err(e) if e.is::<crate::dialogs::Blocked>() => return Err(e),
+                _ => {}
             }
             sleep(Duration::from_millis(100));
         }
+        Ok(())
     }
 
     pub fn info(&mut self) -> R<Value> {
@@ -245,21 +271,21 @@ impl Page {
         if let Some(e) = r["errorText"].as_str().filter(|e| !e.is_empty()) {
             return Err(format!("navigation failed: {e}").into());
         }
-        self.wait_ready();
+        self.wait_ready()?;
         self.info()
     }
 
     pub fn back(&mut self) -> R<Value> {
         self.eval("history.back()")?;
         sleep(Duration::from_millis(300));
-        self.wait_ready();
+        self.wait_ready()?;
         self.info()
     }
 
     pub fn forward(&mut self) -> R<Value> {
         self.eval("history.forward()")?;
         sleep(Duration::from_millis(300));
-        self.wait_ready();
+        self.wait_ready()?;
         self.info()
     }
 
@@ -278,7 +304,7 @@ impl Page {
     pub fn reload(&mut self) -> R<Value> {
         self.call("Page.reload", json!({}))?;
         sleep(Duration::from_millis(300));
-        self.wait_ready();
+        self.wait_ready()?;
         self.info()
     }
 
@@ -342,7 +368,7 @@ impl Page {
             return Err("click not delivered: the tab is hidden in Chrome and could not be raised".into());
         }
         sleep(Duration::from_millis(200));
-        self.wait_ready();
+        self.wait_ready()?;
         Ok(())
     }
 
@@ -367,7 +393,7 @@ impl Page {
                 )?;
             }
             sleep(Duration::from_millis(300));
-            self.wait_ready();
+            self.wait_ready()?;
         }
         Ok(())
     }

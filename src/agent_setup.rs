@@ -20,6 +20,8 @@ A Chromium that shows pages in a herdr pane beside you. The user sees what you s
   `herdr-web-browser text` for the page text.
 - Use it: `herdr-web-browser snapshot` lists elements as `[3] button "Sign in"`;
   then `click 3`, `type 2 "hello" --submit`, `wait <css>`, `eval <js>`.
+- An alert, confirm or prompt freezes the page: commands fail and name it until you answer
+  with `herdr-web-browser dialog accept [TEXT]` or `dialog dismiss`.
 - Debug it: `herdr-web-browser console` (logs, errors with stacks),
   `herdr-web-browser network` (requests and status codes, failures first).
 - Ask the user to point at something: `herdr-web-browser pick --prompt "Which row?"`.

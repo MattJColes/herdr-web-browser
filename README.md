@@ -250,10 +250,13 @@ herdr-web-browser back                         # and forward, reload
 herdr-web-browser console                      # console output and errors, with stack traces
 herdr-web-browser network                      # requests and status codes, failures first
 herdr-web-browser pick --prompt "Which row?"   # the user clicks something; you get it back
+herdr-web-browser dialog accept                # answer an alert, confirm or prompt (dismiss, or accept TEXT)
 herdr-web-browser close                        # close your tab (--tab N for another); its live view closes too
 ```
 
 `viewport` emulates a screen size or device (its user agent and pixel ratio too) for that tab until `viewport reset`: the live view shows the page at that size, and every command sees it, so a screenshot is phone-sized. Sites that detect touch when they load need a `reload`. The browser menu in herdr desktop has the same switch: mobile, tablet and desktop presets, fit the pane, and a field for a custom size (`390x844`, `390x844 mobile` or a device name; Enter applies it). The live view's settings (its cog) has the same page sizes for the tab it shows.
+
+While a page shows an `alert`, `confirm`, `prompt` or "leave this page?" check, Chrome holds everything else on it, so commands on that tab fail straight away and name the dialog (`the page is showing confirm "Delete it?"`) rather than time out. `herdr-web-browser dialog` shows it, `dialog accept [TEXT]` presses OK (or leaves the page) and `dialog dismiss` cancels (or stays). `tabs` marks tabs with one open. A small background process, started with the browser's first command and gone when it stops, stays attached to every tab: Chrome only takes an answer from a connection that was listening when the dialog opened, so without it a dialog that no live view saw would freeze its tab for good. The same process lets a live view opened later show and answer it.
 
 `console` and `network` read what the browser's extension recorded since the page loaded; add `--clear` to start fresh before reproducing a bug.
 

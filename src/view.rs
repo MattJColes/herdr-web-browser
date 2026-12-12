@@ -147,6 +147,26 @@ fn stream(url: String, target: String, size: StreamSize, headless: bool, tx: Sen
         let mut c = Cdp::connect(&url)?;
         let r = c.call("Target.attachToTarget", json!({ "targetId": target, "flatten": true }), None)?;
         let sid = r["sessionId"].as_str().ok_or("no session")?.to_string();
+        // A dialog that opened while no view watched this tab holds up Page.enable and the
+        // rest, and only the dialog keeper can answer it: show it from the keeper's note.
+        let mut shown = false;
+        while let Some(d) = crate::dialogs::open(&target) {
+            if !shown && tx.send(Msg::Dialog(Dialog::from_event(&d))).is_err() {
+                return Ok(());
+            }
+            shown = true;
+            if stop.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            if let Ok((accept, text)) = answers.recv_timeout(Duration::from_millis(100))
+                && let Err(e) = crate::dialogs::answer(&target, accept, &text)
+            {
+                let _ = tx.send(Msg::Said(format!("error: {e}")));
+            }
+        }
+        if shown {
+            let _ = tx.send(Msg::DialogClosed);
+        }
         let overrides = size.emu.is_some() || headless || size.zoom != 1.0;
         let apply = |c: &mut Cdp| -> R<()> {
             if let Some(e) = &size.emu {
@@ -788,7 +808,7 @@ impl View {
             }
             _ => None,
         };
-        let p = page::resolve(&self.cfg, tab_n, self.owner.is_some())?;
+        let p = page::resolve_for_view(&self.cfg, tab_n, self.owner.is_some())?;
         self.tab = Some(p.tab.id.clone());
         self.page = Some(p);
         Ok(())
