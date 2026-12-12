@@ -916,7 +916,7 @@ fn run(cli: Cli) -> R<()> {
             view::run(cfg, close_on_exit)?
         }
         Cmd::MenuOpen => {
-            if !host::split_beside_agent()? {
+            if !host::split_beside_opener()? {
                 let _ = page::OWNER.set(page::caller_pane().ok_or("no herdr terminal")?);
                 view::run(cfg, false)?
             }

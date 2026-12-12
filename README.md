@@ -8,7 +8,7 @@ A web browser built into [herdr](https://herdr.dev). Pages open in a pane next t
 
 ### Opens from herdr's + menu
 
-Pick **Browser** from herdr desktop's + menu and it opens as a split beside your agent, on Google or a home page you choose. There's no extra window to manage. It follows your herdr theme, each agent gets its own tab, and Chrome stays hidden until you click the window button.
+Pick **Browser** from herdr desktop's + menu and it opens as a split beside the pane you were on, on Google or a home page you choose. There's no extra window to manage. It follows your herdr theme, each agent gets its own tab, and Chrome stays hidden until you click the window button.
 
 ![Browser in herdr desktop's + menu, next to the coding agents](docs/screenshots/plus-menu.png)
 

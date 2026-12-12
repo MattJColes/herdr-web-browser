@@ -272,33 +272,34 @@ fn desktop_place(ls: &Value, terminal: &str) -> Option<(String, String)> {
     })
 }
 
-/// The agent the + menu's browser should sit beside: one in the space the menu opened it in
-/// (`me`'s), outside `me`'s own new tab. The last focused agent wins when it's there; herdr
-/// remembers it across spaces, so on its own it can pull the browser into another space.
-fn agent_beside(ls: &Value, last_focused: Option<&str>, me: &str) -> Option<String> {
-    let mine = |tab: &Value| tab["terminals"].as_array().into_iter().flatten().any(|t| t["terminal"] == me);
-    let space = ls["spaces"].as_array()?.iter().find(|sp| sp["tabs"].as_array().into_iter().flatten().any(mine))?;
-    let agents: Vec<String> = space["tabs"]
-        .as_array()?
-        .iter()
-        .filter(|tab| !mine(tab))
-        .flat_map(|tab| tab["terminals"].as_array().into_iter().flatten())
-        .filter(|t| t["status"].is_string())
-        .map(|t| s(t, "terminal"))
-        .collect();
-    last_focused.filter(|a| agents.iter().any(|x| x == a)).map(str::to_string).or_else(|| agents.into_iter().next())
+/// The terminal the + menu's browser should sit beside. The + menu starts it with a focused
+/// `tab.new`, which herdr puts right after the tab that was selected, so the tab just before
+/// `me`'s is the one the menu was opened from. In that tab: the last focused agent, else its
+/// first agent, else its first terminal. None when `me`'s tab comes first (nothing was open).
+/// ponytail: `ls` doesn't say which of that tab's panes had focus; agents win over shells.
+fn pane_beside(ls: &Value, last_focused: Option<&str>, me: &str) -> Option<String> {
+    let terminals = |tab: &Value| tab["terminals"].as_array().cloned().unwrap_or_default();
+    let mine = |tab: &Value| terminals(tab).iter().any(|t| t["terminal"] == me);
+    let tabs = ls["spaces"].as_array()?.iter().find_map(|sp| sp["tabs"].as_array().filter(|tabs| tabs.iter().any(mine)))?;
+    let at = tabs.iter().position(mine)?;
+    let from = terminals(tabs.get(at.checked_sub(1)?)?);
+    let agents = || from.iter().filter(|t| t["status"].is_string()).map(|t| s(t, "terminal"));
+    last_focused
+        .filter(|a| agents().any(|x| x == *a))
+        .map(str::to_string)
+        .or_else(|| agents().next())
+        .or_else(|| from.first().map(|t| s(t, "terminal")))
 }
 
 /// herdr desktop's + menu always starts programs in a new tab. Move the browser into a
-/// split right of an agent in the same space instead and close that tab. Returns false
-/// (stay put) when there's no agent to sit beside.
-/// ponytail: "last focused agent" stands in for "the tab you were on"; herdr reports no tab history.
-pub fn split_beside_agent() -> R<bool> {
+/// split right of the tab the menu was opened from and close that new tab. Returns false
+/// (stay put) when there's nothing to sit beside.
+pub fn split_beside_opener() -> R<bool> {
     let me = env("HC_TERMINAL_ID").ok_or("not in a herdr desktop terminal")?;
     let status = run("herdr-app", &["status"])?;
     let ls = run("herdr-app", &["ls"])?;
-    let Some(agent) = agent_beside(&ls, status["agent"].as_str(), &me) else { return Ok(false) };
-    let (Some((_, pane)), Some((my_tab, _))) = (desktop_place(&ls, &agent), desktop_place(&ls, &me)) else {
+    let Some(beside) = pane_beside(&ls, status["agent"].as_str(), &me) else { return Ok(false) };
+    let (Some((_, pane)), Some((my_tab, _))) = (desktop_place(&ls, &beside), desktop_place(&ls, &me)) else {
         return Ok(false);
     };
     let exe = state::own_exe()?.display().to_string();
@@ -366,26 +367,35 @@ mod tests {
     }
 
     #[test]
-    fn menu_browser_stays_in_its_space() {
+    fn menu_browser_opens_beside_the_tab_it_was_opened_from() {
+        let tab = |id: &str, terms: Value| json!({ "id": id, "terminals": terms });
         let v = json!({ "spaces": [
-            { "id": "sp1", "tabs": [{ "terminals": [{ "terminal": "t6", "status": "idle", "app": "claude-code" }] }] },
+            { "id": "sp1", "tabs": [
+                tab("c1", json!([{ "terminal": "t6", "pane": "p6", "status": "idle", "app": "claude-code" }])),
+                tab("c2", json!([{ "terminal": "t8", "pane": "p8", "status": null }])) ] },
             { "id": "sp2", "tabs": [
-                { "terminals": [
-                    { "terminal": "t4", "status": null, "app": null },
-                    { "terminal": "t3", "status": "working", "app": "codex" },
-                    { "terminal": "t5", "status": "idle", "app": "claude-code" } ] },
-                { "terminals": [
-                    { "terminal": "t9", "status": null, "app": null },
-                    { "terminal": "t7", "status": "idle", "app": "claude-code" } ] } ] } ] });
-        // Last focused agent is in another space: pick one in the browser's space instead.
-        assert_eq!(agent_beside(&v, Some("t6"), "t9").as_deref(), Some("t3"));
-        // Last focused agent is in this space: it wins.
-        assert_eq!(agent_beside(&v, Some("t5"), "t9").as_deref(), Some("t5"));
-        assert_eq!(agent_beside(&v, None, "t9").as_deref(), Some("t3"));
-        // Never an agent in the browser's own tab: closing that tab would close it too.
-        assert_eq!(agent_beside(&v, Some("t7"), "t9").as_deref(), Some("t3"));
-        // No agent beside it in its own space: stay put.
-        assert_eq!(agent_beside(&v, Some("t3"), "t6"), None);
+                tab("c3", json!([
+                    { "terminal": "t1", "pane": "p1", "status": null, "app": null },
+                    { "terminal": "t2", "pane": "p2", "status": null, "app": null } ])),
+                tab("c4", json!([{ "terminal": "t9", "pane": "p9", "status": null }])),
+                tab("c5", json!([
+                    { "terminal": "t4", "pane": "p4", "status": null, "app": null },
+                    { "terminal": "t3", "pane": "p3", "status": "working", "app": "codex" },
+                    { "terminal": "t5", "pane": "p5", "status": "idle", "app": "claude-code" } ])),
+                tab("c6", json!([{ "terminal": "t7", "pane": "p7", "status": null }])) ] } ] });
+        // Opened from a tab of shells (#79): beside its first one, not an agent in another tab.
+        assert_eq!(pane_beside(&v, Some("t5"), "t9").as_deref(), Some("t1"));
+        // Opened from a tab with agents: the last focused one if it's there, else the first.
+        assert_eq!(pane_beside(&v, Some("t5"), "t7").as_deref(), Some("t5"));
+        assert_eq!(pane_beside(&v, Some("t6"), "t7").as_deref(), Some("t3"));
+        assert_eq!(pane_beside(&v, None, "t7").as_deref(), Some("t3"));
+        // Only ever the tab before, in the browser's own space.
+        assert_eq!(pane_beside(&v, Some("t6"), "t8").as_deref(), Some("t6"));
+        // First tab in its space: nothing was open there, so stay put.
+        assert_eq!(pane_beside(&v, Some("t5"), "t2"), None);
+        assert_eq!(pane_beside(&v, Some("t5"), "t6"), None);
+        // Not in the listing at all.
+        assert_eq!(pane_beside(&v, Some("t5"), "t42"), None);
     }
 
     #[test]
