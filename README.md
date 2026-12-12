@@ -8,7 +8,7 @@ A web browser built into [herdr](https://herdr.dev). Pages open in a pane next t
 
 ### Opens from herdr's + menu
 
-Pick **Browser** from herdr desktop's + menu and it opens as a split beside your agent, on Google or a home page you choose. There's no extra window to manage. It follows your herdr theme, each agent gets its own tab, and Chrome stays hidden until you click the window button.
+Pick **Browser** from herdr desktop's + menu and it opens as a split beside the pane you were on, on Google or a home page you choose. There's no extra window to manage. It follows your herdr theme, each agent gets its own tab, and Chrome stays hidden until you click the window button.
 
 ![Browser in herdr desktop's + menu, next to the coding agents](docs/screenshots/plus-menu.png)
 
@@ -257,7 +257,7 @@ herdr-web-browser close                        # close your tab (--tab N for ano
 
 `console` and `network` read what the browser's extension recorded since the page loaded; add `--clear` to start fresh before reproducing a bug.
 
-A herdr desktop mod that names its own owners (`--owner myapp:item`) can close one page with `herdr-web-browser --owner myapp:item close`. `tabs --json` lists every tab with its owner, so tabs with no owner can be found and closed with `--tab N`. `close` never guesses: outside a herdr pane it needs `--tab` or `--owner`. A mod that opens one view per page can run it as `herdr-web-browser --owner myapp:item view --close-on-exit`: when that view exits (Ctrl-Q or its pane closing), the page closes too, unless another view still shows it. Closing a pane already closes its own tab without the flag, and now also leaves it open while another view still shows it.
+A herdr desktop mod that names its own owners (`--owner myapp:item`) can close one page with `herdr-web-browser --owner myapp:item close`. `tabs --json` lists every tab with its owner and `views`, the number of live views showing it (views with an owner: `--owner`, `--own-tab` or herdr's + menu), so tabs no view shows, or with no owner at all, can be found and closed with `--tab N`. `close` never guesses: outside a herdr pane it needs `--tab` or `--owner`. A mod that opens one view per page can run it as `herdr-web-browser --owner myapp:item view --close-on-exit`: when that view exits (Ctrl-Q or its pane closing), the page closes too, unless another view still shows it. Closing a pane already closes its own tab without the flag, and now also leaves it open while another view still shows it.
 
 `herdr-web-browser agent-help` prints the full list. Add `--json` to any command for structured output.
 
