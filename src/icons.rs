@@ -56,7 +56,7 @@ impl Icon {
 
     /// PNG of the icon centered in a `w`×`h` px transparent box, filling `scale` of its height.
     pub fn png(self, color: Rgb, w: u32, h: u32, scale: f32) -> R<Vec<u8>> {
-        let tree = usvg::Tree::from_str(&self.svg(color), &usvg::Options::default())?;
+        let tree = usvg::Tree::from_str(&self.svg(color), &usvg::Options::default(), &usvg::Resolvers::default())?;
         let mut pixmap = tiny_skia::Pixmap::new(w.max(1), h.max(1)).ok_or("bad icon size")?;
         let side = h as f32 * scale;
         let k = side / tree.size().height();
@@ -71,7 +71,7 @@ fn hex(c: Rgb) -> String {
 }
 
 fn render_svg(svg: &str, w: u32, h: u32) -> R<Vec<u8>> {
-    let tree = usvg::Tree::from_str(svg, &usvg::Options::default())?;
+    let tree = usvg::Tree::from_str(svg, &usvg::Options::default(), &usvg::Resolvers::default())?;
     let mut pixmap = tiny_skia::Pixmap::new(w.max(1), h.max(1)).ok_or("bad image size")?;
     resvg::render(&tree, tiny_skia::Transform::identity(), &mut pixmap.as_mut());
     Ok(pixmap.encode_png()?)
