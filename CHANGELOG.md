@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.10.1](https://github.com/MattJColes/herdr-web-browser/compare/v1.10.0...v1.10.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **deps:** Bump resvg from 0.50.0 to 0.51.0 ([#87](https://github.com/MattJColes/herdr-web-browser/issues/87)) ([91411a3](https://github.com/MattJColes/herdr-web-browser/commit/91411a38665ca752810c47332bf40cef83ed6b4b))
+* **deps:** Bump serde from 1.0.229 to 1.0.230 in the cargo-minor-and-patch group ([#83](https://github.com/MattJColes/herdr-web-browser/issues/83)) ([60215eb](https://github.com/MattJColes/herdr-web-browser/commit/60215eb61c6aa68fdedec8b626cc7f3be0d829a2))
+* **deps:** Bump the actions group with 2 updates ([#84](https://github.com/MattJColes/herdr-web-browser/issues/84)) ([5e80bc7](https://github.com/MattJColes/herdr-web-browser/commit/5e80bc7e409bc210621a20f3cc0b00b12c34fd1d))
+
 ## [1.10.0](https://github.com/MattJColes/herdr-web-browser/compare/v1.9.0...v1.10.0) (2026-12-12)
 
 
