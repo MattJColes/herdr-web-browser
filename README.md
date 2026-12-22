@@ -51,7 +51,7 @@ Windows 11 works, on x64 and, with a few limits, on ARM[^arm]:
 - **Ctrl-click links.** Windows Terminal opens links itself. Set `"experimental.detectURLs": false` in its `settings.json` so herdr gets the click.
 - **Logins.** Importing logins from Chrome doesn't work (see [below](#sign-in-with-your-chrome-logins)); sign in inside the browser instead.
 
-[^arm]: On Windows on ARM there's no Chrome for Testing, so it uses your installed Chrome or Edge. herdr desktop runs there as an x64 app under emulation and its terminals don't show images yet, so the live view draws blocks in it too; `herdr-web-browser mode headed` gives you a real Chrome window. Tested on a Snapdragon X laptop with Windows 11 24H2.
+[^arm]: On Windows on ARM there's no Chrome for Testing, so it uses your installed Chrome or Edge. herdr desktop runs there as an x64 app under emulation, and its terminals show images only once herdr-core includes an ARM64 console host ([herdr-core#36](https://github.com/herdrdev/herdr-core/issues/36)). Until then the live view draws blocks in it too; `herdr-web-browser mode headed` gives you a real Chrome window. Tested on a Snapdragon X laptop with Windows 11 24H2.
 
 ## Install
 

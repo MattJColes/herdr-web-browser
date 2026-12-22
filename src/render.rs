@@ -203,6 +203,64 @@ fn query_terminal() -> (Cells, bool) {
     (parse_cell_reply(&buf).map(|(w, h)| Cells::from_px(w, h)).unwrap_or(Cells::FALLBACK), parse_kitty_reply(&buf))
 }
 
+/// Whether herdr desktop's terminals pass Kitty images on. They do, except on Windows on ARM
+/// while herdr-core ships no ARM64 console host (herdrdev/herdr-core#36): Windows' own conhost
+/// steps in and drops images, and the font has no octants, so half blocks are what shows there.
+/// Asks about this terminal, since ones opened before the host was added keep the old one.
+fn desktop_passes_images() -> bool {
+    #[cfg(all(windows, target_arch = "aarch64"))]
+    return console_host().is_some_and(|exe| is_open_console(&exe));
+    #[cfg(not(all(windows, target_arch = "aarch64")))]
+    true
+}
+
+/// OpenConsole.exe is the console host Microsoft ships for apps to bundle; it passes escape
+/// sequences it doesn't know through. Windows' own is conhost.exe.
+#[cfg(any(test, all(windows, target_arch = "aarch64")))]
+fn is_open_console(exe: &str) -> bool {
+    exe.rsplit(['\\', '/']).next().is_some_and(|name| name.eq_ignore_ascii_case("OpenConsole.exe"))
+}
+
+/// Path of the console host serving this process.
+#[cfg(all(windows, target_arch = "aarch64"))]
+fn console_host() -> Option<String> {
+    use std::ffi::c_void;
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQueryInformationProcess(process: *mut c_void, class: i32, info: *mut c_void, len: u32, written: *mut u32) -> i32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn QueryFullProcessImageNameW(process: *mut c_void, flags: u32, path: *mut u16, len: *mut u32) -> i32;
+        fn CloseHandle(handle: *mut c_void) -> i32;
+    }
+    const PROCESS_CONSOLE_HOST_PROCESS: i32 = 49;
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    let mut host = 0usize;
+    let mut path = [0u16; 1024];
+    let mut len = path.len() as u32;
+    // SAFETY: every pointer is to a live local of the size passed with it, and the process
+    // handle is checked before use and closed once.
+    unsafe {
+        let size = size_of::<usize>() as u32;
+        let status = NtQueryInformationProcess(GetCurrentProcess(), PROCESS_CONSOLE_HOST_PROCESS, (&raw mut host).cast(), size, std::ptr::null_mut());
+        // The low two bits are flags; the rest is the pid.
+        let pid = (host & !3) as u32;
+        if status < 0 || pid == 0 {
+            return None;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let ok = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        (ok != 0).then(|| String::from_utf16_lossy(&path[..len as usize]))
+    }
+}
+
 /// Cell metrics and the renderer to use; `view_renderer` / `cell_aspect` override.
 pub fn detect(cfg: &Config) -> (Cells, Renderer) {
     let desktop = std::env::var_os("HC_TERMINAL_ID").is_some();
@@ -213,10 +271,7 @@ pub fn detect(cfg: &Config) -> (Cells, Renderer) {
     if let Some(k) = cfg.cell_aspect.filter(|k| *k > 0.5 && *k < 5.0) {
         cells.h = cells.w * k;
     }
-    // herdr desktop on Windows on ARM (x64 under emulation, herdr-core 0.1.21) runs its
-    // terminals on Windows' own conhost, which drops Kitty images, and its font has no
-    // octants: half blocks are what shows there.
-    let desktop_without_images = desktop && cfg!(all(windows, target_arch = "aarch64"));
+    let desktop_without_images = desktop && !desktop_passes_images();
     let renderer = match cfg.view_renderer.as_deref() {
         Some("kitty") => Renderer::Kitty,
         Some("blocks") => Renderer::Blocks,
@@ -664,6 +719,15 @@ mod tests {
     fn kitty_support_is_read_from_the_probe_reply() {
         assert!(parse_kitty_reply(b"\x1b_Gi=31;OK\x1b\\\x1b[?62c"));
         assert!(!parse_kitty_reply(b"\x1b[?62;22c"));
+    }
+
+    #[test]
+    fn only_the_bundled_console_host_passes_images() {
+        assert!(is_open_console(r"C:\Users\u\AppData\Local\Programs\herdr-core\conpty\arm64\OpenConsole.exe"));
+        assert!(is_open_console(r"C:\x\openconsole.EXE"));
+        assert!(!is_open_console(r"\\?\C:\Windows\system32\conhost.exe"));
+        assert!(!is_open_console(r"C:\OpenConsole.exe\conhost.exe"));
+        assert!(!is_open_console(""));
     }
 
     #[test]
