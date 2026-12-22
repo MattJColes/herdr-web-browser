@@ -27,9 +27,9 @@ function Install-TestHost($Core, $Temp) {
     Write-Output "Added $target. Reboot before opening a new Desktop terminal."
 }
 
-if (($env:PROCESSOR_ARCHITEW6432 -ne 'ARM64') -and ($env:PROCESSOR_ARCHITECTURE -ne 'ARM64')) {
-    throw 'Run in a fresh PowerShell on Windows ARM64.'
-}
+# Read the machine value. x64 Core runs its shells emulated, where the process sees AMD64.
+$arch = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
+if ($arch -ne 'ARM64') { throw "Windows ARM64 only. This machine is $arch." }
 $tempDir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
 $previous = $env:HERDR_PLUGIN_CONFIG_DIR
 New-Item -ItemType Directory -Path $tempDir | Out-Null

@@ -6,7 +6,7 @@ Test whether adding Microsoft's ARM64 console host to x64 Core lets Desktop disp
 
 ## Setup
 
-Use Windows 11 ARM64, an existing x64 Desktop and x64 Core 0.1.23 under emulation, Edge or Chrome, and the installed browser CLI (v1.10.1). No build or admin rights needed. Use ordinary PowerShell in the root of this checkout. Record Windows build, screen scaling, Desktop, Core and browser versions. Save work before rebooting.
+Use Windows 11 ARM64, an existing x64 Desktop and x64 Core 0.1.23 under emulation, Edge or Chrome, and the installed browser CLI (v1.10.1 or later; check `herdr-web-browser --version`, as older ones lack `--close-on-exit`). No admin rights needed. Install any pending Desktop update before A so both runs use the same version. Use ordinary PowerShell in the root of this checkout. Record Windows build, screen scaling, Desktop, Core and browser versions. Save work before rebooting.
 
 The [script](../tests/windows-arm64.ps1) runs the installed CLI with a temporary config and a local test page. It shares the browser profile and ignores your normal config, including custom browser paths. **Use a brand-new local Desktop terminal each time.** The view closes that terminal's browser tab on exit. Keep the same window size and scale for both runs.
 
@@ -18,7 +18,7 @@ In a new Desktop terminal, run the following. Record the console host path for t
 $holder = (Get-CimInstance Win32_Process -Filter "ProcessId=$PID").ParentProcessId
 Get-CimInstance Win32_Process -Filter "ParentProcessId=$holder" |
     Where-Object Name -in 'OpenConsole.exe','conhost.exe' | Select-Object Name,ExecutablePath
-powershell.exe -NoProfile -File .\tests\windows-arm64.ps1
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\windows-arm64.ps1
 ```
 
 Both runs force Kitty so that only the host changes. A blank pane or raw escape data is a failure. Press Ctrl+Q to exit. If the baseline already passes, stop and report the host path. If no host was listed, check the Core holder's children in Task Manager or Process Explorer before drawing conclusions.
@@ -28,7 +28,7 @@ Both runs force Kitty so that only the host changes. A blank pane or raw escape 
 Quit Desktop. In a separate PowerShell outside Desktop, check that the Core directory is the installation Desktop uses. The script uses `HC_INSTALL_DIR` if set, otherwise `%LOCALAPPDATA%\Programs\herdr-core`.
 
 ```powershell
-powershell.exe -NoProfile -File .\tests\windows-arm64.ps1 -StageHost
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\windows-arm64.ps1 -StageHost
 ```
 
 This downloads the [Microsoft package pinned by Core](https://github.com/herdrdev/herdr-core/blob/v0.1.23/scripts/fetch-conpty.ps1), checks the package, installed DLL and ARM64 host hashes, then adds only `conpty\arm64\OpenConsole.exe`. It refuses to overwrite an existing host. Keep the printed path. If staging fails, stop here.
