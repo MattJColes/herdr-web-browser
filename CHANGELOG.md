@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.11.0](https://github.com/MattJColes/herdr-web-browser/compare/v1.10.1...v1.11.0) (2026-12-22)
+
+
+### Features
+
+* full-resolution live view in herdr desktop on Windows on ARM ([#89](https://github.com/MattJColes/herdr-web-browser/issues/89)) ([bad7a57](https://github.com/MattJColes/herdr-web-browser/commit/bad7a57361d39077cde7ff7d8619354ff2f1ffbc))
+
 ## [1.10.1](https://github.com/MattJColes/herdr-web-browser/compare/v1.10.0...v1.10.1) (2026-12-16)
 
 
