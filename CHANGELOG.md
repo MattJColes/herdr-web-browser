@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.11.1](https://github.com/MattJColes/herdr-web-browser/compare/v1.11.0...v1.11.1) (2026-12-23)
+
+
+### Bug Fixes
+
+* **deps:** Bump googleapis/release-please-action from 5.0.2 to 5.0.4 in the actions group ([#91](https://github.com/MattJColes/herdr-web-browser/issues/91)) ([b816a67](https://github.com/MattJColes/herdr-web-browser/commit/b816a67895d6fa3d06f26f9d32a10e751ba1347c))
+* **deps:** Bump zune-jpeg from 0.5.15 to 0.5.17 in the cargo-minor-and-patch group ([#92](https://github.com/MattJColes/herdr-web-browser/issues/92)) ([0b05422](https://github.com/MattJColes/herdr-web-browser/commit/0b0542225cfa94bd6332298178e66cc6f0d5548d))
+
 ## [1.11.0](https://github.com/MattJColes/herdr-web-browser/compare/v1.10.1...v1.11.0) (2026-12-22)
 
 
