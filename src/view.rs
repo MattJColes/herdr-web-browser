@@ -1198,7 +1198,7 @@ impl View {
     fn to_page(&self, col: u16, row: u16) -> Option<(f64, f64)> {
         let (w, h, c, r) = self.frame?;
         let (col, y) = (col.checked_sub(Self::frame_left(c))?, row.checked_sub(PAGE_TOP)?);
-        (col < c && y < r).then(|| ((col as f64 + 0.5) / c as f64 * w, (y as f64 + 0.5) / r as f64 * h))
+        (col < c && y < r).then_some(((col as f64 + 0.5) / c as f64 * w, (y as f64 + 0.5) / r as f64 * h))
     }
 
     /// Navigation runs off the main loop, on a connection of its own: a page's "leave this
